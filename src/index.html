@@ -11,10 +11,10 @@
     <div class="app-shell">
       <header class="topbar">
         <div class="brand-lockup">
-          <img src="../assets/voxi-icon.png" alt="Voxi" class="brand-logo" />
+          <img src="./assets/voxi-icon.png" alt="Voxi" class="brand-logo" />
           <div>
             <h1>VS <span class="brand-voxi">Voxi</span></h1>
-            <div class="brand-signature">Voice Studio by <img src="../assets/lqtac-wordmark.png" alt="LQTAC" /></div>
+            <div class="brand-signature">Voice Studio by <img src="./assets/lqtac-wordmark.png" alt="LQTAC" /></div>
           </div>
         </div>
         <div class="topbar-actions">
@@ -25,7 +25,6 @@
           <button class="ghost-button" id="export-project-top" hidden>Exportar proyecto</button>
           <button class="ghost-button export-top-button" id="export-audio-top">Exportar audio</button>
           <button class="ghost-button" id="check-runtime">Comprobar runtime</button>
-          <button class="voxi-top-button" id="voxi-open" title="Hablar con Voxi" aria-label="Hablar con Voxi"><img src="../assets/voxi/idle.webp" alt="" /><span>Voxi</span></button>
         </div>
       </header>
 
@@ -38,7 +37,7 @@
           <button class="nav-item" data-screen="projects"><span>◫</span> Proyectos</button>
           <button class="nav-item" data-screen="editor"><span>◒</span> Editor de audio</button>
           <button class="nav-item" data-screen="settings"><span>⚙</span> Configuración</button>
-          <button class="nav-item voxi-nav" id="voxi-nav"><img src="../assets/voxi/idle.webp" alt="" /> Voxi · asistente</button>
+          <button class="nav-item voxi-nav" id="voxi-nav"><img src="./assets/voxi/idle-still.webp" alt="" /> Voxi · asistente</button>
           <div class="sidebar-footer">
             <div class="status-dot"></div>
             <div>
@@ -80,7 +79,7 @@
                   <span class="step-badge">✦</span>
                   <h3>Texto y motor</h3>
                 </div>
-                <span class="panel-kicker">NÚCLEO PYTHON</span>
+                <span class="panel-kicker">NÚCLEO NATIVO</span>
               </div>
               <label for="engine">Motor de voz</label>
               <select id="engine">
@@ -286,7 +285,7 @@
           <section class="panel settings-panel screen-section" data-screen-section="settings" hidden>
             <div class="panel-heading"><div><span class="step-badge muted">⚙</span><h3>Configuración</h3></div><span class="panel-kicker">RUNTIME LOCAL</span></div>
             <div class="settings-grid">
-              <div><h4>Runtime</h4><p>VS Voxi usa Electron, el motor Python local y los componentes que tengas instalados.</p><div class="settings-value"><span>Estado</span><strong id="settings-runtime-state">Comprobando…</strong></div><div class="settings-value"><span>Origen Python</span><strong id="settings-source-state">—</strong></div><div class="settings-value"><span>Proyectos locales</span><strong id="settings-projects-state">—</strong></div></div>
+              <div><h4>Runtime</h4><p>VS Voxi 2 es nativo (Tauri y Rust): no necesita Python ni Node. Solo los motores locales opcionales traen su propio Python.</p><div class="settings-value"><span>Estado</span><strong id="settings-runtime-state">Comprobando…</strong></div><div class="settings-value"><span>Motores locales</span><strong id="settings-source-state">—</strong></div><div class="settings-value"><span>Proyectos locales</span><strong id="settings-projects-state">—</strong></div></div>
               <div><h4>Acciones</h4><button class="secondary-button full-button" id="settings-check-runtime">Comprobar runtime</button><button class="primary-button full-button" id="settings-mcp-open">Configurar conexión MCP</button><button class="secondary-button full-button" id="settings-voxi-servers">Servidores MCP de Voxi…</button><button class="secondary-button full-button" id="settings-open-generation">Volver a generación</button></div>
             </div>
             <div class="components-panel" id="components-panel">
@@ -322,6 +321,7 @@
       </div>
       <footer class="statusbar"><span id="status-message">Preparando VS Voxi…</span><span id="project-path"></span><span id="source-path"></span></footer>
     </div>
+    <script src="./tauri-bridge.js"></script>
     <script src="./transcript-editor.js"></script>
     <script src="./app.js"></script>
     <script src="./components.js"></script>

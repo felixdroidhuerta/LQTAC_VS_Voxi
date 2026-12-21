@@ -1,11 +1,11 @@
-; Instalador ligero de VS Voxi (Inno Setup 6.3 o superior).
-; Contiene la app y el motor de voz base. Los componentes pesados se marcan en el asistente y los descarga
-; la propia app al terminar ("VS Voxi.exe --install-components=…"), con la misma comprobación SHA-256 que
-; Configuración → Componentes. Si no hay conexión, la instalación termina igual y se instalan después.
+; Instalador ligero de VS Voxi 2 (Inno Setup 6.3 o superior).
+; Lleva el ejecutable nativo (Tauri/Rust, con la interfaz dentro), FFmpeg y el manual. Nada de Electron, Node ni Python.
+; Los componentes pesados se marcan en el asistente y los descarga la propia app al terminar
+; ("VS Voxi.exe --install-components=…"), con la misma comprobación SHA-256 que Configuración → Componentes.
 ;
-; Compilar: build\build-installer.ps1 (construye la app y llama a ISCC con la versión de package.json).
+; Compilar: build\build-installer.ps1 (compila en modo release, prepara release-output\VS_Voxi y llama a ISCC).
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "2.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\release-output\VS_Voxi"
@@ -41,7 +41,6 @@ WizardImageFile=wizard-large.bmp
 WizardSmallImageFile=wizard-small.bmp
 Compression=lzma2/ultra64
 SolidCompression=yes
-LZMANumBlockThreads=4
 CloseApplications=yes
 RestartApplications=no
 ShowComponentSizes=yes
@@ -57,7 +56,7 @@ Name: "completa"; Description: "Completa: todo, incluidos clonación, TTS local 
 Name: "custom"; Description: "Personalizada"; Flags: iscustom
 
 [Components]
-Name: "core"; Description: "VS Voxi y motor de voz base (Edge, Azure, Matxa, editor, FFmpeg)"; Types: base voxi completa custom; Flags: fixed
+Name: "core"; Description: "VS Voxi (Edge, Azure, Matxa, editor, conversión, MCP)"; Types: base voxi completa custom; Flags: fixed
 Name: "voxi"; Description: "IA de Voxi · llama.cpp + Qwen3 (se descarga, ~1,3 GB)"; Types: voxi completa; ExtraDiskSpaceRequired: 1400000000
 Name: "qwen"; Description: "Qwen3 TTS y clonación de voz (se descarga, ~4,5 GB)"; Types: completa; ExtraDiskSpaceRequired: 4800000000
 Name: "melo"; Description: "MeloTTS y OpenVoice V2 (se descarga, ~3,5 GB)"; Types: completa; ExtraDiskSpaceRequired: 3700000000
@@ -68,7 +67,11 @@ Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Gr
 Name: "mcpclaude"; Description: "Registrar el MCP de VS Voxi en Claude Code (si está instalado)"; GroupDescription: "Integraciones:"; Flags: unchecked
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "data\*,components\*,voxi\*,engine\runtime\.venv_qwen\*,engine\runtime\.venv_melo\*,engine\runtime\hf_cache\*"
+Source: "{#SourceDir}\{#AppExe}"; DestDir: "{app}"; Components: core; Flags: ignoreversion
+Source: "{#SourceDir}\tools\*"; DestDir: "{app}\tools"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\build-info.json"; DestDir: "{app}"; Components: core; Flags: ignoreversion
+Source: "{#SourceDir}\MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall skipifsourcedoesntexist; Check: NeedsWebView2
 
 [Dirs]
 Name: "{app}\data"
@@ -81,33 +84,25 @@ Name: "{autoprograms}\Desinstalar VS Voxi"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\VS Voxi"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+; WebView2 viene con Windows 11 y casi todos los Windows 10; si falta, se instala con el instalador oficial de Microsoft.
+Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Instalando Microsoft Edge WebView2…"; Flags: waituntilterminated skipifdoesntexist; Check: NeedsWebView2
 Filename: "{app}\{#AppExe}"; Parameters: "--install-components={code:SelectedDownloads}"; StatusMsg: "Descargando los componentes elegidos…"; Flags: waituntilterminated; Check: HasDownloads
-Filename: "{cmd}"; Parameters: "/C claude mcp add vs-voxi --scope user -e ELECTRON_RUN_AS_NODE=1 -- ""{app}\{#AppExe}"" ""{app}\resources\app\mcp\server.cjs"""; Flags: runhidden waituntilterminated; Tasks: mcpclaude; StatusMsg: "Registrando el MCP en Claude Code…"
+Filename: "{cmd}"; Parameters: "/C claude mcp add vs-voxi --scope user -- ""{app}\{#AppExe}"" --mcp"; Flags: runhidden waituntilterminated; Tasks: mcpclaude; StatusMsg: "Registrando el MCP en Claude Code…"
 Filename: "{app}\{#AppExe}"; Description: "Abrir VS Voxi"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-; Cierra solo los procesos que se ejecutan desde esta carpeta (app, MCP, motor Python y llama-server de Voxi).
+; Cierra solo los procesos que se ejecutan desde esta carpeta (app, modo MCP, motores locales y llama-server de Voxi).
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith('{app}\', 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "StopVSVoxi"
 
 [UninstallDelete]
-; Lo que la app creó o descargó después de instalar (componentes, cachés, temporales). Los datos personales se tratan en [Code].
+; Lo que la app descargó o creó después de instalar. Los datos personales (proyectos, audios, voces) se tratan en [Code].
 Type: filesandordirs; Name: "{app}\components"
 Type: filesandordirs; Name: "{app}\voxi"
-Type: filesandordirs; Name: "{app}\engine\runtime\.venv_qwen"
-Type: filesandordirs; Name: "{app}\engine\runtime\.venv_melo"
-Type: filesandordirs; Name: "{app}\engine\runtime\openvoice"
-Type: filesandordirs; Name: "{app}\engine\runtime\.nltk_data"
-Type: filesandordirs; Name: "{app}\engine\runtime\hf_cache"
-Type: filesandordirs; Name: "{app}\engine\tools\python\Python312"
+Type: filesandordirs; Name: "{app}\engine"
 Type: filesandordirs; Name: "{app}\data\stt"
 Type: filesandordirs; Name: "{app}\data\mcp"
 Type: filesandordirs; Name: "{app}\data\voxi"
 Type: filesandordirs; Name: "{app}\.component-*"
-Type: filesandordirs; Name: "{app}\engine\runtime\.venv"
-Type: filesandordirs; Name: "{app}\engine\app"
-Type: filesandordirs; Name: "{app}\engine\tools"
-Type: dirifempty; Name: "{app}\engine\runtime"
-Type: dirifempty; Name: "{app}\engine"
 
 [Code]
 var
@@ -126,6 +121,18 @@ end;
 function HasDownloads: Boolean;
 begin
   Result := SelectedDownloads('') <> '';
+end;
+
+// WebView2 Runtime registrado para el equipo o para el usuario.
+function NeedsWebView2: Boolean;
+var
+  Version: String;
+begin
+  Version := '';
+  if not RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) then
+    if not RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) then
+      RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version);
+  Result := (Version = '') or (Version = '0.0.0.0');
 end;
 
 // Al actualizar, cierra lo que corre desde la carpeta de destino para poder sustituir archivos.
@@ -158,9 +165,6 @@ begin
   begin
     App := ExpandConstant('{app}');
     DelTree(App + '\data', True, True, True);
-    DelTree(App + '\engine\data\voice_samples', True, True, True);
-    DeleteFile(App + '\engine\config\voice_profiles.json');
-    DelTree(App + '\engine', True, True, True);
     RemoveDir(App);
   end;
 end;

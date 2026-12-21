@@ -2,7 +2,7 @@
 
 ## Descubrimiento
 
-`voice_studio_status` comprueba el runtime Python y las carpetas. `voice_catalog` devuelve motores, disponibilidad, modelos, idiomas, voces, acentos, perfiles y formatos. Usa `include_voices=false` para un resumen sin consultar por red las voces Edge; para elegir una voz Edge usa `engine=edge` e `include_voices=true`.
+`voice_studio_status` comprueba FFmpeg, los motores y las carpetas. `voice_catalog` devuelve motores, disponibilidad, modelos, idiomas, voces, acentos, perfiles y formatos. Usa `include_voices=false` para un resumen sin consultar por red las voces Edge; para elegir una voz Edge usa `engine=edge` e `include_voices=true`.
 
 ## Generación
 

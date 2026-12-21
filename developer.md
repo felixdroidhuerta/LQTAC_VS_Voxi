@@ -1,54 +1,61 @@
-# VS Voxi · notas de desarrollo
+# VS Voxi 2 · notas de desarrollo
 
 ## Estructura
 
 | Ruta | Qué es |
 | --- | --- |
-| `main.cjs` | Proceso principal: ventanas, IPC, proyectos, diálogos. Modo instalador con `--install-components=a,b`. |
-| `preload.cjs` | API para la interfaz: `window.voiceStudio`, `window.voxi`, `window.vsComponents`. |
-| `core/paths.cjs` | Resuelve carpetas para la app, el MCP y Voxi (instalado, portable antiguo y desarrollo). `repairVenvHomes` corrige `pyvenv.cfg` cuando el motor cambia de carpeta. |
-| `core/python-bridge.cjs` | Puente JSON-lines con `backend/voice_bridge.py`, compartido por todos. |
-| `core/components.cjs` | Componentes opcionales: consulta de Releases, descarga por partes, SHA-256, extracción con `tar`, sustitución atómica con vuelta atrás, marcas en `components/<id>.json` y desinstalación. |
-| `core/voxi-service.cjs` | Voxi: `llama-server` (`--jinja`, puerto libre en 127.0.0.1, PID para cerrar huérfanos), bucle de herramientas, permisos, servidores MCP externos y ajustes. |
-| `mcp/tools.cjs` | Las 18 herramientas de Voice Studio con `annotations` (`readOnlyHint` y `destructiveHint`). Las usan `mcp/server.cjs` y Voxi. |
-| `mcp/server.cjs` | Servidor MCP stdio. Los errores de herramienta se devuelven como `isError`. |
-| `mcp/client.cjs` | Cliente MCP stdio mínimo para los servidores externos de Voxi. |
-| `backend/voice_bridge.py` | Motor de voz. Atiende las operaciones en un `ThreadPoolExecutor`; la escritura de perfiles va en serie y el catálogo Edge se cachea. |
-| `src/voxi.js`, `src/voxi.css` | Panel de Voxi. Usa funciones globales de `app.js` (`loadAudioInEditor`, `addAudioTake`, `currentAudioPath`, `currentScreen`, `showScreen`, `focusEditor`). |
-| `src/components.js` | Configuración → Componentes. `src/setup.html` es la ventana del modo instalador. |
-| `assets/voxi/*.webp` | Sprites a 256 px (idle, escuchando, pensando, procesando, hablando, exito, aviso, error, durmiendo). |
-| `build/` | `build-app.cjs`, `build-components.ps1`, `prepare-voxi-module.ps1` y `build-installer.ps1`. |
-| `installer/VS_Voxi.iss` | Inno Setup 6.3+, instalación por usuario. |
+| `src/` | Interfaz (HTML, CSS y JS) y sus recursos (`src/assets`). Tauri la incrusta en el ejecutable. |
+| `src/tauri-bridge.js` | Expone `window.voiceStudio`, `window.voxi` y `window.vsComponents` (las mismas APIs de la versión Electron) sobre el comando único `api`. Añade `url` (protocolo de recursos) a cada resultado con `path` y `playable(url)`, que devuelve un blob reproducible. |
+| `src/voxi.js`, `src/voxi.css` | Panel de Voxi, coreografía de sprites, botón de asistente y servidores MCP externos. API pública `window.VoxiAssistant.setState/open/close`. |
+| `src-tauri/src/lib.rs` | Arranque: ventana principal, ventana de componentes (`--install-components=a,b`), modo `--mcp`, instancia única. |
+| `src-tauri/src/api.rs` | Todas las operaciones de la interfaz (`voice:*`, `audio:*`, `stt:*`, `clone:*`, `project:*`, `mcp:*`, `voxi:*`, `components:*`), con diálogos y eventos. |
+| `src-tauri/src/paths.rs` | Carpetas (instalado, desarrollo) y `repair_venv_homes`. |
+| `src-tauri/src/audio.rs` | FFmpeg: análisis de onda, recortes y FX, fusión, división, perfiles de conversión y paquetes, IDTAG, exportación, velocidad y tono (sustituye a SoX). |
+| `src-tauri/src/tts.rs` | Edge (WebSocket con Sec-MS-GEC), Azure (REST), Matxa (Gradio HTTP), Qwen/Melo/OpenVoice (scripts de sus componentes), perfiles de clonación (`data/voices`), catálogo y estado. |
+| `src-tauri/src/stt.rs` | Whisper.cpp y faster-whisper (ejecutables), SRT y exportación TXT/DOCX. |
+| `src-tauri/src/projects.rs` | Proyectos `.tacvs` con caché de resúmenes y rutas confinadas a `data/projects`. |
+| `src-tauri/src/tools.rs` | Las 18 herramientas MCP con `annotations`, manifiestos para Cinema Studio y lotes por escenas. |
+| `src-tauri/src/mcp_server.rs`, `mcp_client.rs`, `mcp_clients.rs` | Servidor stdio, cliente para servidores externos y registro en Claude Code/Codex. |
+| `src-tauri/src/voxi.rs` | llama-server, bucle de herramientas, permisos, ajustes y servidores externos. |
+| `src-tauri/src/components.rs` | Componentes opcionales desde Releases (SHA-256 por parte y total, ZIP sin rutas peligrosas, sustitución con vuelta atrás). |
+| `installer/VS_Voxi.iss` | Inno Setup por usuario: EXE, FFmpeg, manual y WebView2 si falta. |
+| `build/` | `build-installer.ps1`, `build-components.ps1` y `prepare-voxi-module.ps1`. |
 
 ## Disposición instalada
 
 ```
-VS Voxi.exe, resources/app/ (este repositorio)
-engine/      motor Python base: app/, config/, tools/ (ffmpeg sin ffplay, sox, Python311), runtime/.venv
-             + componentes: runtime/.venv_qwen, .venv_melo, openvoice, .nltk_data, hf_cache/hub/…, tools/python/Python312
+VS Voxi.exe · build-info.json · docs/manual.pdf · tools/ffmpeg/ffmpeg.exe
+engine/      solo componentes: app/<script>.py, runtime/.venv_qwen|.venv_melo|openvoice|.nltk_data|hf_cache, tools/python/Python311|Python312, tools/sox
 voxi/        componente IA: voxi.json {version, engine, runtime, model, context}, runtime/, models/, licenses/
-data/        projects/, outputs/, stt/ (componente STT), mcp/, voxi/ (settings.json, mcp-servers.json)
-components/  <id>.json con las rutas exactas que instaló cada componente
+components/  <id>.json con las rutas exactas de cada componente
+data/        projects/, outputs/, voices/ (profiles.json y samples/), stt/, mcp/, voxi/
 ```
 
-Con el motor instalado, el puente fija `HF_HOME` en `engine/runtime/hf_cache`, para que los modelos de Hugging Face viajen con la app y se borren al desinstalarla. En desarrollo se respeta la caché del usuario.
+Variables útiles: `VSVOXI_ROOT` (raíz), `LQTAC_VOICE_SOURCE_ROOT` (motor), `LQTAC_VOICE_DATA_ROOT` (datos), `VSVOXI_FFMPEG`, `VOXI_ROOT` y `VOXI_LLAMA_URL` (servidor compatible con OpenAI en lugar del llama-server del componente).
 
-## Componentes y Releases
+Los perfiles de clonación antiguos (`engine/config/voice_profiles.json`) se siguen leyendo. Al guardar uno nuevo pasan a `data/voices/profiles.json`.
 
-- Etiqueta `components-vX.Y.Z` con el manifiesto `components.json` (`schema: vs-voxi.components.v1`) y las partes `<id>-<versión>.zip.NNN`.
-- `validateManifest` rechaza ids desconocidos, tamaños que no cuadran, nombres de parte raros y rutas fuera de `ALLOWED_PREFIXES` (venvs opcionales, hf_cache, openvoice, nltk, Python312, `data/stt/…` y `voxi`). Los modelos STT van uno a uno, para que desinstalar no borre modelos añadidos a mano.
-- Solo se descarga de `github.com` y `githubusercontent.com`, por HTTPS. Antes de sustituir se detiene lo que usa los archivos: `voxi` para el motor de IA y el puente Python para el resto.
+## Sprites de Voxi
 
-## Voxi
+`src/assets/voxi/<estado>.webp`: tira de 4 fotogramas de 224 px (de la expresión neutra a la completa). La coreografía está en `CHOREO` (`src/voxi.js`):
 
-- Recibe las herramientas en formato OpenAI. Oculta `voice_project_delete`, `voice_save_clone_profile` y `voice_project_save`, y quita los campos de Cinema Studio y los ajustes finos para ahorrar contexto con un modelo pequeño.
-- Las herramientas con `readOnlyHint` se ejecutan solas. Las demás devuelven `pending` y esperan a `voxi:confirm`. «No preguntar más» vale solo para esa herramienta en esa conversación, y nunca para las destructivas.
-- Entiende `tool_calls` y también `<tool_call>{…}</tool_call>` escrito en el texto. Como mucho hace 6 rondas por petición. Los resultados se recortan a unos 1800 caracteres (el catálogo se resume). La historia guarda unas 14 entradas.
-- Si algo falla a mitad, `sealDangling` da un resultado a cada llamada anunciada, para que la conversación siga siendo válida.
-- Servidores externos: `data/voxi/mcp-servers.json` (formato `mcpServers`). Sus herramientas se llaman `<servidor>__<herramienta>`, con un máximo de 25 por servidor. Piden permiso salvo `readOnlyHint: true`.
+| Estado | Entrada | Se queda en | Salida / repetición |
+|---|---|---|---|
+| idle | 0 | 0 | parpadeo (2→0) cada 6–11 s |
+| escuchando | 0→1→2 | 2 (ala en la oreja) | 3 al salir |
+| pensando | 0→3 | 3 | ala 2↔3 cada 3,5–5,5 s |
+| procesando | 0→1 | — | 1-2-3-2 mientras trabaja |
+| hablando | — | — | 0-1-2-3-2-1 mientras habla; 0 al salir |
+| exito, aviso, error | 0→3 | 3 | — |
+| durmiendo | 0→3 | 3 | 2→1→0 al despertar |
+
+Pedir el mismo estado otra vez no repite el gesto. Con «reducir movimiento» se muestra directamente la pose final.
+
+## Audio en la interfaz
+
+El reproductor de WebKitGTK (Linux) no abre el protocolo `asset://`, y en todas las plataformas el audio de otro origen deja mudo el Web Audio de los FX en tiempo real. Por eso los audios se cargan con `fetch` y se reproducen como `blob:` (`voiceStudio.playable`).
 
 ## Pruebas
 
-- `pnpm test` (`node --test test/*.test.cjs`): rutas, componentes (instalación real con `tar` y GitHub simulado, SHA-256 alterado, rutas maliciosas, versión mínima), MCP real contra el motor Python (se salta si no hay motor) y bucle de Voxi con llama-server simulado (permisos, rechazo, `<tool_call>`, herramienta inventada, servidor MCP externo de verdad).
-- `electron test/ui-smoke.cjs`: arranca la app completa con un llama-server simulado (`test/fixtures/fake-llama-server.cjs`), habla con Voxi, autoriza una conversión y guarda capturas en `VS_VOXI_SHOTS`.
-- Motor de pruebas: `VS_VOXI_TEST_ENGINE` apunta a un LQTAC_VS con `runtime/.venv` y `tools/ffmpeg/bin/ffmpeg.exe`. En Linux sirven un venv y un enlace a ffmpeg.
+- `cargo test` (en `src-tauri/`): 17 unitarias, más `tests/mcp.rs` (el EXE real en `--mcp` con FFmpeg: 18 herramientas, análisis en paralelo, pack Asterisk, división, FX, rutas fuera de proyectos, herramienta inexistente, recurso y método desconocido), `tests/voxi.rs` (modelo simulado: lectura automática, permiso, rechazo, `<tool_call>` en texto, herramienta inventada y un servidor MCP externo real: el propio EXE) y `tests/components.rs` (GitHub local: instalación y desinstalación, parte alterada, versión mínima).
+- `test/ui-smoke.sh`: la app real con Xvfb, `VSVOXI_SMOKE=test/ui-smoke.js` (solo en compilación de desarrollo) y `test/fake_llama_server.py`.

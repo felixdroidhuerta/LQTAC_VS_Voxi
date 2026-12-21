@@ -8,7 +8,7 @@ Antes de generar audio debe llamarse a `voice_catalog`. Nunca se debe inventar u
 
 ## Orden recomendado
 
-1. `voice_studio_status` para comprobar el runtime.
+1. `voice_studio_status` para comprobar el motor.
 2. `voice_catalog` para conocer opciones instaladas.
 3. Preguntar al usuario idioma, acento, voz o estilo solo cuando sean decisiones creativas no resueltas.
 4. `voice_generate_audition` para crear una o varias muestras breves.

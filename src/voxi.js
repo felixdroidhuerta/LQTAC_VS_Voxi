@@ -2,36 +2,87 @@
 // aquí solo se muestra la conversación y se pide permiso antes de cualquier acción que cree o cambie archivos.
 (() => {
   if (!window.voxi) return;
-  const SPRITES = ['idle', 'escuchando', 'pensando', 'procesando', 'hablando', 'exito', 'aviso', 'error', 'durmiendo'];
+  // Cada animación tiene 4 fotogramas: del gesto neutro a la expresión completa. No se repiten en bucle: el gesto se
+  // hace una vez y Voxi se queda en la pose final. Solo «trabajando» y «hablando» se repiten, mientras dura la acción.
+  // intro: fotogramas al entrar · hold: pose en la que se queda · outro: gesto al salir hacia otro estado
+  // loop: repetición mientras dure · fidget: gesto suelto de vez en cuando (parpadeo, ala) · ms: velocidad
+  const CHOREO = {
+    idle:       { intro: [0], hold: 0, fidget: { frames: [2, 0], ms: 150, every: [6000, 11000] } },
+    escuchando: { intro: [0, 1, 2], ms: 200, hold: 2, outro: [3] },
+    pensando:   { intro: [0, 1, 2, 3], ms: 240, hold: 3, fidget: { frames: [2, 3], ms: 320, every: [3500, 5500] } },
+    procesando: { intro: [0, 1], ms: 170, loop: [1, 2, 3, 2], loopMs: 200 },
+    hablando:   { loop: [0, 1, 2, 3, 2, 1], loopMs: 140, outro: [0] },
+    exito:      { intro: [0, 1, 2, 3], ms: 200, hold: 3 },
+    aviso:      { intro: [0, 1, 2, 3], ms: 150, hold: 3 },
+    error:      { intro: [0, 1, 2, 3], ms: 220, hold: 3 },
+    durmiendo:  { intro: [0, 1, 2, 3], ms: 320, hold: 3, outro: [2, 1, 0] }
+  };
   const LABELS = { idle: 'Listo para ayudarte', escuchando: 'Te escucho…', pensando: 'Pensando…', procesando: 'Trabajando…', hablando: 'Voxi', exito: '¡Hecho!', aviso: 'Necesito tu permiso', error: 'Algo ha fallado', durmiendo: 'Dormido' };
-  for (const name of SPRITES) { const image = new Image(); image.src = `../assets/voxi/${name}.webp`; }
+  for (const name of Object.keys(CHOREO)) { const image = new Image(); image.src = `./assets/voxi/${name}.webp`; }
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const panel = document.createElement('section');
   panel.id = 'voxi-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Asistente Voxi');
-  panel.innerHTML = `<header><div class="voxi-avatar bob" role="img" aria-label="Voxi"><img alt="" src="../assets/voxi/idle.webp"><img alt="" class="next" src="../assets/voxi/idle.webp"></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><form id="voxi-form"><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form>`;
+  panel.innerHTML = `<header><div class="voxi-avatar" role="img" aria-label="Voxi"><div class="voxi-sprite"></div></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><form id="voxi-form"><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form>`;
   document.body.append(panel);
+
+  // Botón de asistente (flotante, abajo a la derecha): abre y cierra el panel y avisa si Voxi espera permiso.
+  const launcher = document.createElement('button');
+  launcher.id = 'voxi-launcher'; launcher.type = 'button';
+  launcher.setAttribute('aria-label', 'Abrir asistente Voxi'); launcher.setAttribute('aria-expanded', 'false'); launcher.setAttribute('aria-controls', 'voxi-panel');
+  launcher.innerHTML = `<svg class="wave-icon" viewBox="0 0 64 64" aria-hidden="true"><defs><filter id="voxi-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><circle cx="32" cy="32" r="28" fill="#241044" stroke="#b58aff" stroke-width="2"/><g stroke="#eee0ff" stroke-width="3" stroke-linecap="round" filter="url(#voxi-glow)"><path d="M16 28v8 M24 22v20 M32 15v34 M40 23v18 M48 28v8"/></g></svg><span class="voxi-badge" aria-hidden="true">!</span>`;
+  document.body.append(launcher);
+
   const q = selector => panel.querySelector(selector);
-  const log = q('#voxi-log'), input = q('#voxi-input'), form = q('#voxi-form'), stateLine = q('#voxi-state'), avatar = q('.voxi-avatar');
-  const [front, back] = avatar.querySelectorAll('img');
+  const log = q('#voxi-log'), input = q('#voxi-input'), form = q('#voxi-form'), stateLine = q('#voxi-state'), spriteBox = q('.voxi-sprite');
   const player = new Audio();
   let status = null, sprite = 'idle', settleTimer = null, greeted = false, working = false;
 
-  // ---------- Avatar ----------
+  // ---------- Avatar animado ----------
+  let timers = [], entered = false;
+  const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
+  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+  function frame(name, index) { spriteBox.style.backgroundImage = `url(./assets/voxi/${name}.webp)`; spriteBox.style.backgroundPosition = `${index * 100 / 3}% 0`; }
+  function play(name, frames, ms, done) {
+    let i = 0;
+    const step = () => { frame(name, frames[i]); i += 1; if (i < frames.length) later(step, ms); else if (done) later(done, ms); };
+    step();
+  }
+  function loop(name, frames, ms) { let i = 0; const step = () => { frame(name, frames[i % frames.length]); i += 1; later(step, ms); }; step(); }
+  function fidget(name, c) {
+    if (!c.fidget) return;
+    const [min, max] = c.fidget.every;
+    later(() => play(name, c.fidget.frames, c.fidget.ms, () => { frame(name, c.hold); fidget(name, c); }), min + Math.random() * (max - min));
+  }
+  function enter(name) {
+    const c = CHOREO[name];
+    if (reducedMotion) { frame(name, c.hold ?? c.loop?.[0] ?? 0); return; }
+    const settle = () => { if (c.loop) loop(name, c.loop, c.loopMs); else { frame(name, c.hold); fidget(name, c); } };
+    if (c.intro) play(name, c.intro, c.ms || 200, settle); else settle();
+  }
+  // Cambia de estado con transición: el gesto de salida del anterior (si tiene) y la entrada del nuevo.
+  // Pedir el mismo estado otra vez no reinicia el gesto: así no se repite.
+  function animate(name) {
+    if (!CHOREO[name]) name = 'idle';
+    const previous = sprite;
+    if (previous === name && entered) return;
+    entered = true;
+    clearTimers();
+    sprite = name;
+    const out = CHOREO[previous]?.outro;
+    if (previous !== name && out && !reducedMotion) play(previous, out, CHOREO[previous].ms || 160, () => enter(name));
+    else enter(name);
+  }
   function setSprite(name, label, { settle } = {}) {
     clearTimeout(settleTimer);
-    if (name !== sprite) {
-      back.src = `../assets/voxi/${name}.webp`;
-      back.classList.remove('next'); front.classList.add('next');
-      setTimeout(() => { front.src = back.src; front.classList.remove('next'); back.classList.add('next'); }, 260);
-      sprite = name;
-    }
-    avatar.classList.toggle('busy', ['pensando', 'procesando'].includes(name));
-    avatar.classList.toggle('bob', !['durmiendo', 'error'].includes(name));
+    animate(name);
     stateLine.textContent = label || LABELS[name];
+    launcher.classList.toggle('busy', ['pensando', 'procesando'].includes(name));
+    launcher.classList.toggle('needs', name === 'aviso');
     if (settle) settleTimer = setTimeout(() => setSprite(restingSprite()), settle);
   }
   const restingSprite = () => !status?.installed ? 'durmiendo' : 'idle';
-  document.querySelectorAll('.voxi-top-button img, .voxi-nav img').forEach(img => { img.dataset.voxiMini = '1'; });
+  frame('idle', 0);
 
   // ---------- Mensajes ----------
   const scroll = () => { log.scrollTop = log.scrollHeight; };
@@ -50,13 +101,13 @@
     row.className = 'tool ' + (data.ok ? 'ok' : 'fail');
     row.textContent = data.ok ? data.title : `${data.title}: ${data.error}`;
     if (data.audio) audioCard(data.audio, data.title);
-    setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado');
+    setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado', { settle: data.ok ? 1600 : 0 });
     scroll();
   }
   function audioCard(audio, title) {
     const box = document.createElement('div'); box.className = 'voxi-audio';
     const name = document.createElement('span'); name.textContent = audio.path.split(/[\\/]/).pop(); name.title = audio.path;
-    const element = document.createElement('audio'); element.controls = true; element.preload = 'none'; element.src = audio.url;
+    const element = document.createElement('audio'); element.controls = true; window.voiceStudio.playable(audio.url).then(url => { element.src = url; }).catch(() => {});
     const row = document.createElement('div'); row.className = 'row';
     const open = document.createElement('button'); open.type = 'button'; open.className = 'secondary-button small'; open.textContent = 'Abrir en el editor';
     open.onclick = async () => {
@@ -106,7 +157,7 @@
     try {
       const result = await window.voxi.speak(text);
       if (!result) return;
-      player.src = result.url; setSprite('hablando', 'Hablando…');
+      player.src = await window.voiceStudio.playable(result.url); clearTimeout(settleTimer); setSprite('hablando', 'Hablando…');
       await player.play();
     } catch (_) { /* La voz es opcional: si Edge no responde, queda el texto. */ }
   }
@@ -119,7 +170,7 @@
       const result = await task();
       for (const warning of result.warnings || []) note('Servidor MCP no disponible: ' + warning);
       if (result.pending) { pendingCard(result.pending); return; }
-      if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: 2600 }); speak(result.reply); }
+      if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: Math.min(4200, 900 + result.reply.length * 28) }); speak(result.reply); }
     } catch (error) {
       bubble('bot error', error.message);
       setSprite('error', 'Algo ha fallado', { settle: 5000 });
@@ -161,6 +212,7 @@
 
   async function open() {
     panel.classList.add('open');
+    launcher.setAttribute('aria-expanded', 'true'); launcher.setAttribute('aria-label', 'Cerrar asistente Voxi');
     await refreshStatus();
     if (!greeted) {
       greeted = true;
@@ -176,9 +228,11 @@
     } else setSprite(working ? sprite : restingSprite());
     if (!working) input.focus();
   }
-  function close() { panel.classList.remove('open'); player.pause(); }
+  function close() { panel.classList.remove('open'); player.pause(); launcher.setAttribute('aria-expanded', 'false'); launcher.setAttribute('aria-label', 'Abrir asistente Voxi'); launcher.focus(); }
   window.openVoxi = open;
-  document.querySelector('#voxi-open')?.addEventListener('click', () => panel.classList.contains('open') ? close() : open());
+  // Misma API que el botón de demostración (Voxi-boton-animado.html).
+  window.VoxiAssistant = Object.freeze({ setState: name => setSprite(name), open, close });
+  launcher.addEventListener('click', () => panel.classList.contains('open') ? close() : open());
   document.querySelector('#voxi-nav')?.addEventListener('click', open);
   q('#voxi-close').onclick = close;
   q('#voxi-new').onclick = async () => { await window.voxi.reset(); log.replaceChildren(); greeted = false; setWorking(false); open(); };

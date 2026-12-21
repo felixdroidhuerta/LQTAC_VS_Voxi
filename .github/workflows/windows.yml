@@ -1,0 +1,28 @@
+# Compila VS Voxi para Windows, pasa las pruebas y genera el instalador. Se lanza a mano o al publicar una etiqueta v*.
+name: Windows
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: FFmpeg para las pruebas
+        run: choco install ffmpeg -y --no-progress
+      - name: Pruebas
+        working-directory: src-tauri
+        run: cargo test
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Instalador
+        shell: pwsh
+        run: ./build/build-installer.ps1 -Ffmpeg (Get-Command ffmpeg).Source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VS_Voxi_Setup
+          path: release-output/VS_Voxi_Setup_*.exe

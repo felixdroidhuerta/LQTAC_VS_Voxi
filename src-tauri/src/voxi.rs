@@ -1,0 +1,419 @@
+//! Voxi: asistente con un modelo pequeño local (llama.cpp + Qwen3) que usa las herramientas MCP de Voice Studio y
+//! las de servidores MCP externos. Lo que solo lee se ejecuta solo; lo que crea o cambia algo espera al «Hacer» del
+//! usuario. Borrar proyectos, guardarlos y crear perfiles de clonación no están disponibles para Voxi.
+//!
+//! Módulo (componente «voxi»): <raíz>/voxi/voxi.json {version, engine, runtime, model, context?}, runtime/, models/.
+//! VOXI_LLAMA_URL permite usar en su lugar un servidor compatible con OpenAI ya en marcha (p. ej. otro llama-server).
+use crate::engine::Engine;
+use crate::mcp_client::McpClient;
+use crate::util::{err, R};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
+
+const MAX_ROUNDS: usize = 6;
+const RESULT_LIMIT: usize = 1800;
+const HIDDEN: [&str; 3] = ["voice_project_delete", "voice_save_clone_profile", "voice_project_save"];
+const TRIMMED: [&str; 12] = ["cinema_project", "scene_id", "track_name", "position_seconds", "target_duration", "output_directory", "model", "temperature", "length_scale", "speed", "accent", "executable"];
+
+pub const SYSTEM_PROMPT: &str = "Eres Voxi, el asistente de VS Voxi (Voice Studio by LQTAC): un pajarito robot con cascos, amable y breve.
+Hablas en español salvo que te escriban en otro idioma. Respondes en una a tres frases cortas, sin listas largas.
+Ayudas con todo lo de VS Voxi: generar voces (Edge, Azure, Qwen, MeloTTS, Matxa), clonar voces con perfiles, transcribir (STT), editar, convertir, fusionar y dividir audio, y los proyectos .tacvs.
+Reglas:
+- Usa las herramientas para datos reales. No inventes voces, rutas de archivo ni resultados.
+- Antes de elegir una voz que no conoces, consulta voice_catalog (con locale, p. ej. \"es-ES\").
+- Si no te dicen motor ni voz, usa engine \"edge\" y voice \"es-ES-ElviraNeural\".
+- \"Este audio\" o \"el audio activo\" es la ruta que aparece en CONTEXTO.
+- Las herramientas que crean archivos piden permiso al usuario: llámalas directamente, la app se lo pregunta.
+- Si te piden algo ajeno a VS Voxi, dilo con amabilidad en una frase.
+- Para lo que hace el usuario a mano (botones, menús), explícalo sin herramientas: Generación de voz, Clonador de voz, STT / Transcripción, Proyectos, Editor de audio (FX, Fusión, Conversión, IDTAG) y Configuración (Componentes, MCP).";
+
+#[derive(Clone)]
+struct ToolInfo { name: String, title: String, description: String, parameters: Value, read_only: bool, destructive: bool, external: Option<(String, String)> }
+struct Toolset { list: Vec<ToolInfo>, errors: Vec<String> }
+impl Toolset { fn get(&self, name: &str) -> Option<&ToolInfo> { self.list.iter().find(|t| t.name == name) } }
+
+#[derive(Clone)]
+struct Call { id: String, name: String, args: Option<Value> }
+struct Paused { id: String, calls: Vec<Call>, index: usize, rounds: usize, toolset: Arc<Toolset> }
+
+#[derive(Default)]
+struct Server { child: Option<tokio::process::Child>, port: u16, state: String, error: String }
+
+pub struct Voxi {
+    root: PathBuf,
+    data: PathBuf,
+    server: Mutex<Server>,
+    starting: tokio::sync::Mutex<()>,
+    messages: Mutex<Vec<Value>>,
+    paused: Mutex<Option<Paused>>,
+    allow: Mutex<HashSet<String>>,
+    busy: AtomicBool,
+    external: tokio::sync::Mutex<HashMap<String, Arc<McpClient>>>,
+    toolset: tokio::sync::Mutex<Option<Arc<Toolset>>>,
+}
+
+fn clip(text: &str, size: usize) -> String { if text.chars().count() > size { text.chars().take(size).collect::<String>() + "…" } else { text.to_string() } }
+fn base_name(p: &Value) -> String { Path::new(p.as_str().unwrap_or("?")).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "?".into()) }
+
+impl Voxi {
+    pub fn new(layout: &crate::paths::Layout) -> Voxi {
+        Voxi { root: layout.voxi_root.clone(), data: layout.voxi_data.clone(), server: Mutex::new(Server { state: "stopped".into(), ..Default::default() }), starting: tokio::sync::Mutex::new(()), messages: Mutex::new(Vec::new()), paused: Mutex::new(None), allow: Mutex::new(HashSet::new()), busy: AtomicBool::new(false), external: tokio::sync::Mutex::new(HashMap::new()), toolset: tokio::sync::Mutex::new(None) }
+    }
+
+    fn remote_url() -> Option<String> { std::env::var("VOXI_LLAMA_URL").ok().filter(|u| !u.is_empty()).map(|u| u.trim_end_matches('/').to_string()) }
+
+    fn manifest(&self) -> Option<(Value, Option<PathBuf>, Option<PathBuf>)> {
+        let text = std::fs::read_to_string(self.root.join("voxi.json")).ok()?;
+        let info: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        let inside = |v: &Value| v.as_str().filter(|s| !s.is_empty() && !Path::new(s).is_absolute() && !s.split(['/', '\\']).any(|p| p == "..")).map(|s| self.root.join(s)).filter(|p| p.exists());
+        let runtime = inside(&info["runtime"]);
+        let model = inside(&info["model"]);
+        Some((info, runtime, model))
+    }
+
+    pub fn status(&self) -> Value {
+        let m = self.manifest();
+        let installed = Self::remote_url().is_some() || m.as_ref().map(|(_, r, mo)| r.is_some() && mo.is_some()).unwrap_or(false);
+        let server = self.server.lock().unwrap();
+        let paused = self.paused.lock().unwrap().as_ref().map(|p| self.public_pending(p));
+        json!({ "installed": installed, "broken": m.is_some() && !installed, "version": m.as_ref().map(|x| x.0["version"].clone()), "engine": m.as_ref().map(|x| x.0["engine"].clone()), "state": server.state, "error": server.error, "busy": self.busy.load(Ordering::SeqCst), "paused": paused, "settings": self.settings(), "path": self.root.to_string_lossy() })
+    }
+
+    fn base_url(&self) -> String { Self::remote_url().unwrap_or_else(|| format!("http://127.0.0.1:{}", self.server.lock().unwrap().port)) }
+
+    pub async fn start(&self, http: &reqwest::Client) -> R<Value> {
+        if Self::remote_url().is_some() { self.server.lock().unwrap().state = "ready".into(); return Ok(json!({ "state": "ready" })); }
+        let _guard = self.starting.lock().await;
+        if self.server.lock().unwrap().state == "ready" { return Ok(json!({ "state": "ready" })); }
+        let (info, runtime, model) = self.manifest().ok_or("La IA de Voxi no está instalada. Instálala en Configuración → Componentes.")?;
+        let (runtime, model) = match (runtime, model) { (Some(r), Some(m)) => (r, m), _ => return err("La IA de Voxi no está instalada. Instálala en Configuración → Componentes.") };
+        let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| e.to_string())?;
+        let context = info["context"].as_u64().unwrap_or(8192).clamp(4096, 32768).to_string();
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).clamp(2, 8).to_string();
+        let mut cmd = tokio::process::Command::new(&runtime);
+        cmd.args(["-m", &model.to_string_lossy(), "--host", "127.0.0.1", "--port", &port.to_string(), "-c", &context, "-np", "1", "-t", &threads, "--jinja", "--no-webui"])
+            .current_dir(runtime.parent().unwrap()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+        crate::util::no_window(&mut cmd);
+        let child = cmd.spawn().map_err(|e| format!("No se pudo arrancar el motor de Voxi: {e}"))?;
+        { let mut s = self.server.lock().unwrap(); s.child = Some(child); s.port = port; s.state = "starting".into(); s.error.clear(); }
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            let exited = { let mut s = self.server.lock().unwrap(); s.child.as_mut().map(|c| c.try_wait().ok().flatten().is_some()).unwrap_or(true) };
+            if exited { self.stop(); let e = "El motor de Voxi se cerró al arrancar (¿falta alguna DLL o memoria?)".to_string(); self.server.lock().unwrap().error = e.clone(); return err(e); }
+            if let Ok(r) = http.get(format!("http://127.0.0.1:{port}/health")).send().await {
+                if r.status().is_success() && r.json::<Value>().await.map(|v| v["status"] == "ok").unwrap_or(false) { break; }
+            }
+            if std::time::Instant::now() > deadline { self.stop(); let e = "El motor de Voxi no respondió a tiempo".to_string(); self.server.lock().unwrap().error = e.clone(); return err(e); }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        self.server.lock().unwrap().state = "ready".into();
+        Ok(json!({ "state": "ready" }))
+    }
+
+    pub fn stop(&self) {
+        let mut s = self.server.lock().unwrap();
+        s.state = "stopped".into();
+        if let Some(mut c) = s.child.take() { let _ = c.start_kill(); }
+    }
+
+    pub async fn shutdown(&self) {
+        for (_, c) in self.external.lock().await.drain() { c.close().await; }
+        self.stop();
+    }
+
+    // ---------- ajustes ----------
+    pub fn settings(&self) -> Value {
+        let mut base = json!({ "speak": false, "voice": "es-ES-ElviraNeural" });
+        if let Ok(Value::Object(saved)) = std::fs::read_to_string(self.data.join("settings.json")).map(|t| serde_json::from_str(&t).unwrap_or(Value::Null)) { for (k, v) in saved { base[k] = v; } }
+        base
+    }
+    pub fn save_settings(&self, patch: &Value) -> R<Value> {
+        let mut next = self.settings();
+        if let Some(b) = patch["speak"].as_bool() { next["speak"] = json!(b); }
+        if let Some(v) = patch["voice"].as_str().filter(|v| regex::Regex::new(r"^[A-Za-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z0-9-]+$").unwrap().is_match(v)) { next["voice"] = json!(v); }
+        std::fs::create_dir_all(&self.data).map_err(|e| e.to_string())?;
+        std::fs::write(self.data.join("settings.json"), serde_json::to_string_pretty(&next).unwrap()).map_err(|e| e.to_string())?;
+        Ok(next)
+    }
+    fn servers(&self) -> Value {
+        std::fs::read_to_string(self.data.join("mcp-servers.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|v| v["mcpServers"].is_object()).unwrap_or(json!({ "mcpServers": {} }))
+    }
+    pub fn servers_text(&self) -> String { serde_json::to_string_pretty(&self.servers()).unwrap() }
+    pub async fn save_servers(&self, text: &str) -> R<Value> {
+        let data: Value = serde_json::from_str(text).map_err(|e| format!("El JSON no es válido: {e}"))?;
+        let servers = data["mcpServers"].as_object().ok_or("Falta el objeto \"mcpServers\".")?;
+        let name_ok = regex::Regex::new(r"^[A-Za-z0-9_-]{1,40}$").unwrap();
+        for (name, config) in servers {
+            if !name_ok.is_match(name) { return err(format!("Nombre de servidor no válido: {name}")); }
+            if name == "vs-voxi" || name == "voice-studio" { return err("Voice Studio ya está conectado a Voxi; no hace falta añadirlo."); }
+            if config["command"].as_str().map(|c| c.trim().is_empty()).unwrap_or(true) { return err(format!("«{name}» necesita \"command\".")); }
+            if !config["args"].is_null() && !config["args"].is_array() { return err(format!("\"args\" de «{name}» debe ser una lista.")); }
+        }
+        std::fs::create_dir_all(&self.data).map_err(|e| e.to_string())?;
+        std::fs::write(self.data.join("mcp-servers.json"), serde_json::to_string_pretty(&data).unwrap()).map_err(|e| e.to_string())?;
+        for (_, c) in self.external.lock().await.drain() { c.close().await; }
+        *self.toolset.lock().await = None;
+        Ok(json!({ "saved": true, "servers": servers.keys().collect::<Vec<_>>() }))
+    }
+
+    // ---------- herramientas ----------
+    fn compact(schema: &Value, local: bool) -> Value {
+        fn visit(node: &mut Value, local: bool) {
+            if let Some(props) = node.get_mut("properties").and_then(Value::as_object_mut) {
+                if local { props.retain(|k, _| !TRIMMED.contains(&k.as_str())); }
+                for v in props.values_mut() { visit(v, local); }
+            }
+            let keys: Option<HashSet<String>> = node.get("properties").and_then(Value::as_object).map(|p| p.keys().cloned().collect());
+            if let (Some(keys), Some(req)) = (keys, node.get_mut("required").and_then(Value::as_array_mut)) { req.retain(|k| k.as_str().map(|k| keys.contains(k)).unwrap_or(false)); }
+            if let Some(items) = node.get_mut("items") { visit(items, local); }
+            if let Some(d) = node.get("description").and_then(Value::as_str).map(|d| clip(d, 160)) { node["description"] = json!(d); }
+            if let Some(o) = node.as_object_mut() { o.remove("additionalProperties"); o.remove("default"); }
+        }
+        let mut copy = if schema.is_object() { schema.clone() } else { json!({ "type": "object", "properties": {} }) };
+        visit(&mut copy, local);
+        copy
+    }
+
+    async fn tools(&self) -> Arc<Toolset> {
+        if let Some(t) = self.toolset.lock().await.clone() { return t; }
+        let mut list: Vec<ToolInfo> = crate::tools::definitions().into_iter().filter(|t| !HIDDEN.contains(&t["name"].as_str().unwrap_or(""))).map(|t| ToolInfo {
+            name: t["name"].as_str().unwrap().into(), title: t["title"].as_str().unwrap_or("").into(), description: t["description"].as_str().unwrap_or("").into(),
+            parameters: Self::compact(&t["inputSchema"], true), read_only: t["annotations"]["readOnlyHint"] == true, destructive: t["annotations"]["destructiveHint"] == true, external: None,
+        }).collect();
+        let mut errors = Vec::new();
+        let name_ok = regex::Regex::new(r"^[A-Za-z0-9_.-]{1,48}$").unwrap();
+        for (server, config) in self.servers()["mcpServers"].as_object().cloned().unwrap_or_default() {
+            let client = { let map = self.external.lock().await; map.get(&server).cloned() };
+            let client = match client { Some(c) => Ok(c), None => McpClient::connect(&server, &config).await };
+            match client {
+                Ok(client) => {
+                    self.external.lock().await.insert(server.clone(), client.clone());
+                    match client.list_tools().await {
+                        Ok(tools) => for tool in tools.into_iter().take(25) {
+                            let Some(original) = tool["name"].as_str().filter(|n| name_ok.is_match(n)) else { continue };
+                            let read_only = tool["annotations"]["readOnlyHint"] == true;
+                            let safe: String = format!("{server}__{original}").chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).take(64).collect();
+                            list.push(ToolInfo { name: safe, title: format!("{} ({server})", tool["title"].as_str().unwrap_or(original)), description: clip(tool["description"].as_str().unwrap_or(""), 200), parameters: Self::compact(&tool["inputSchema"], false), read_only, destructive: !read_only && tool["annotations"]["destructiveHint"] != false, external: Some((server.clone(), original.into())) });
+                        },
+                        Err(e) => errors.push(format!("{server}: {e}")),
+                    }
+                }
+                Err(e) => errors.push(format!("{server}: {e}")),
+            }
+        }
+        let set = Arc::new(Toolset { list, errors });
+        *self.toolset.lock().await = Some(set.clone());
+        set
+    }
+
+    fn describe(tool: &ToolInfo, a: &Value) -> String {
+        let voice = if a["engine"] == "clone" { format!("voz clonada «{}»", a["profile"].as_str().unwrap_or("?")) } else { format!("{}{}", a["engine"].as_str().unwrap_or("edge"), a["voice"].as_str().map(|v| format!(" · {v}")).unwrap_or_default()) };
+        match tool.name.as_str() {
+            "voice_generate_audition" => format!("Generar una prueba de voz con {voice}: «{}»", clip(a["text"].as_str().unwrap_or(""), 120)),
+            "voice_generate_narration" => format!("Generar una narración con {voice}{}: «{}»", a["output_profile"].as_str().map(|p| format!(" en {p}")).unwrap_or_default(), clip(a["text"].as_str().unwrap_or(""), 160)),
+            "voice_generate_batch" => format!("Generar {} narraciones por escenas", a["scenes"].as_array().map(Vec::len).unwrap_or(0)),
+            "voice_transcribe" => format!("Transcribir {} con {}", base_name(&a["input_path"]), if a["engine"] == "fasterwhisper" { "faster-whisper" } else { "Whisper.cpp" }),
+            "voice_convert_audio" => format!("Convertir {} a {}", base_name(&a["input_path"]), a["profile"].as_str().unwrap_or("?")),
+            "voice_merge_audio" => format!("{} {}", if a["mode"] == "mix" { "Mezclar" } else { "Unir uno tras otro" }, a["input_paths"].as_array().map(|l| l.iter().map(base_name).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+            "voice_split_audio" => format!("Dividir {} en {} s", base_name(&a["input_path"]), a["split_points"].as_array().map(|l| l.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" s, ")).unwrap_or_default()),
+            "voice_render_audio" => format!("Editar {}{}{}", base_name(&a["input_path"]), a["effect"].as_str().filter(|e| *e != "none").map(|e| format!(" con efecto {e}")).unwrap_or_default(), a["cuts"].as_array().filter(|c| !c.is_empty()).map(|c| format!(", {} recorte(s)", c.len())).unwrap_or_default()),
+            _ => format!("{}: {}", tool.title, clip(&a.as_object().map(|o| o.iter().map(|(k, v)| format!("{k}={}", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect::<Vec<_>>().join(", ")).unwrap_or_default(), 220)),
+        }
+    }
+
+    fn summarize(name: &str, result: &Value) -> String {
+        if name == "voice_catalog" {
+            let engines: Vec<Value> = result["engines"].as_array().cloned().unwrap_or_default().iter().map(|e| json!({ "id": e["id"], "available": e["available"], "voices": e["voices"].as_array().map(|v| v.iter().take(24).map(|x| x["short_name"].as_str().map(|s| json!(format!("{s} ({})", x["gender"].as_str().unwrap_or("")))).unwrap_or(x.clone())).collect::<Vec<_>>()), "total_voices": e["voices"].as_array().map(Vec::len), "profiles": e["profiles"] })).collect();
+            return json!({ "engines": engines, "output_profiles": result["output_profiles"] }).to_string();
+        }
+        if name == "voice_analyze_audio" { return json!({ "path": result["path"], "duration": result["duration"] }).to_string(); }
+        let text = result.as_str().map(str::to_string).unwrap_or_else(|| result.to_string());
+        if text.chars().count() > RESULT_LIMIT { text.chars().take(RESULT_LIMIT).collect::<String>() + "… (recortado)" } else { text }
+    }
+
+    fn audio_of(result: &Value) -> Option<String> {
+        let re = regex::Regex::new(r"(?i)\.(mp3|wav|flac|ogg|m4a|aac|ulaw|alaw|sln|sln16)$").unwrap();
+        let mut candidates = vec![result["audio_path"].clone(), result["path"].clone()];
+        if let Some(files) = result["files"].as_array() { candidates.extend(files.iter().map(|f| f["path"].clone())); }
+        candidates.into_iter().filter_map(|c| c.as_str().map(str::to_string)).find(|p| re.is_match(p) && Path::new(p).exists())
+    }
+
+    fn read_calls(message: &Value) -> (String, Vec<Call>) {
+        let think = regex::Regex::new(r"(?s)<think>.*?</think>").unwrap();
+        let tagged = regex::Regex::new(r"(?s)<tool_call>\s*(.*?)\s*</tool_call>").unwrap();
+        let mut content = think.replace_all(message["content"].as_str().unwrap_or(""), "").trim().to_string();
+        let mut raw: Vec<(String, String, Value)> = message["tool_calls"].as_array().map(|l| l.iter().map(|c| (c["id"].as_str().map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()), c["function"]["name"].as_str().unwrap_or("").to_string(), c["function"]["arguments"].clone())).collect()).unwrap_or_default();
+        if raw.is_empty() {
+            for cap in tagged.captures_iter(&content.clone()) {
+                if let Ok(data) = serde_json::from_str::<Value>(&cap[1]) { raw.push((uuid::Uuid::new_v4().to_string(), data["name"].as_str().unwrap_or("").to_string(), data["arguments"].clone())); }
+            }
+            if !raw.is_empty() { content = tagged.replace_all(&content, "").trim().to_string(); }
+        }
+        let calls = raw.into_iter().take(4).map(|(id, name, args)| {
+            let args = match args { Value::String(s) => serde_json::from_str::<Value>(if s.is_empty() { "{}" } else { &s }).ok(), other => Some(other) }.filter(Value::is_object);
+            Call { id, name, args }
+        }).collect();
+        (content, calls)
+    }
+
+    fn trim_history(messages: &mut Vec<Value>) {
+        while messages.len() > 14 {
+            messages.remove(0);
+            while !messages.is_empty() && messages[0]["role"] != "user" { messages.remove(0); }
+        }
+    }
+
+    fn seal_dangling(&self) {
+        *self.paused.lock().unwrap() = None;
+        let mut messages = self.messages.lock().unwrap();
+        for i in (0..messages.len()).rev() {
+            if messages[i]["role"] == "user" { return; }
+            if messages[i]["role"] != "assistant" || !messages[i]["tool_calls"].is_array() { continue; }
+            let answered: HashSet<String> = messages[i + 1..].iter().filter(|m| m["role"] == "tool").filter_map(|m| m["tool_call_id"].as_str().map(str::to_string)).collect();
+            let missing: Vec<String> = messages[i]["tool_calls"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str().map(str::to_string)).filter(|id| !answered.contains(id)).collect();
+            for id in missing { messages.push(json!({ "role": "tool", "tool_call_id": id, "content": "No se ha ejecutado por un error." })); }
+            return;
+        }
+    }
+
+    fn public_pending(&self, p: &Paused) -> Value {
+        let call = &p.calls[p.index];
+        let tool = p.toolset.get(&call.name).cloned().unwrap();
+        json!({ "id": p.id, "name": call.name, "title": tool.title, "summary": Self::describe(&tool, call.args.as_ref().unwrap_or(&json!({}))), "external": tool.external.map(|e| e.0), "destructive": tool.destructive, "args": call.args })
+    }
+
+    async fn complete(&self, engine: &Arc<Engine>, toolset: &Toolset) -> R<Value> {
+        let mut messages = vec![json!({ "role": "system", "content": SYSTEM_PROMPT })];
+        messages.extend(self.messages.lock().unwrap().iter().cloned());
+        let tools: Vec<Value> = toolset.list.iter().map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.parameters } })).collect();
+        let body = json!({ "messages": messages, "tools": tools, "tool_choice": "auto", "temperature": 0.3, "max_tokens": 700, "cache_prompt": true, "chat_template_kwargs": { "enable_thinking": false } });
+        let response = engine.http.post(format!("{}/v1/chat/completions", self.base_url())).json(&body).timeout(Duration::from_secs(300)).send().await.map_err(|e| format!("El motor de Voxi no responde: {e}"))?;
+        let ok = response.status().is_success();
+        let json: Value = response.json().await.unwrap_or(Value::Null);
+        if !ok || !json["choices"].is_array() { return err(format!("El motor de Voxi respondió con un error{}", json["error"]["message"].as_str().map(|m| format!(": {m}")).unwrap_or_default())); }
+        Ok(json["choices"][0]["message"].clone())
+    }
+
+    async fn run_call(&self, engine: &Arc<Engine>, call: &Call, toolset: &Toolset, emit: &Emit) {
+        let content = match (toolset.get(&call.name), &call.args) {
+            (None, _) => format!("Error: la herramienta {} no existe.", call.name),
+            (_, None) => "Error: argumentos no válidos (deben ser un objeto JSON).".into(),
+            (Some(tool), Some(args)) => {
+                emit(json!({ "type": "tool-start", "name": tool.name, "title": tool.title }));
+                let result = match &tool.external {
+                    None => crate::tools::call(engine, &tool.name, args.clone()).await,
+                    Some((server, original)) => match self.external.lock().await.get(server).cloned() { Some(c) => c.call_tool(original, args.clone()).await, None => err("El servidor MCP ya no está conectado.") },
+                };
+                match result {
+                    Ok(value) => {
+                        let audio = if tool.read_only { None } else { Self::audio_of(&value) };
+                        emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": true, "audio": audio.map(|p| json!({ "path": p })) }));
+                        Self::summarize(&tool.name, &value)
+                    }
+                    Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": false, "error": e })); format!("Error: {e}") }
+                }
+            }
+        };
+        self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
+    }
+
+    async fn proceed(&self, engine: &Arc<Engine>, toolset: Arc<Toolset>, mut calls: Vec<Call>, mut index: usize, mut rounds: usize, emit: &Emit) -> R<Value> {
+        loop {
+            while index < calls.len() {
+                let call = calls[index].clone();
+                if let (Some(tool), Some(_)) = (toolset.get(&call.name), &call.args) {
+                    if !tool.read_only && !self.allow.lock().unwrap().contains(&tool.name) {
+                        let paused = Paused { id: uuid::Uuid::new_v4().to_string(), calls, index, rounds, toolset: toolset.clone() };
+                        let pending = self.public_pending(&paused);
+                        *self.paused.lock().unwrap() = Some(paused);
+                        emit(json!({ "type": "state", "state": "waiting" }));
+                        return Ok(json!({ "reply": null, "pending": pending }));
+                    }
+                }
+                index += 1;
+                self.run_call(engine, &call, &toolset, emit).await;
+            }
+            if rounds >= MAX_ROUNDS { return Ok(json!({ "reply": "He llegado al límite de pasos para esta petición. ¿Seguimos con otra?", "pending": null })); }
+            emit(json!({ "type": "state", "state": "thinking" }));
+            let message = self.complete(engine, &toolset).await?;
+            rounds += 1;
+            let (content, new_calls) = Self::read_calls(&message);
+            if new_calls.is_empty() {
+                let reply = if content.is_empty() { "Listo.".to_string() } else { content };
+                let mut m = self.messages.lock().unwrap();
+                m.push(json!({ "role": "assistant", "content": reply }));
+                Self::trim_history(&mut m);
+                return Ok(json!({ "reply": reply, "pending": null }));
+            }
+            self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": content, "tool_calls": new_calls.iter().map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.args.clone().unwrap_or(json!({})).to_string() } })).collect::<Vec<_>>() }));
+            calls = new_calls;
+            index = 0;
+        }
+    }
+
+    async fn guarded<F: std::future::Future<Output = R<Value>>>(&self, engine: &Arc<Engine>, emit: &Emit, task: F) -> R<Value> {
+        if self.busy.swap(true, Ordering::SeqCst) { return err("Voxi todavía está con la petición anterior."); }
+        let result = async {
+            if self.server.lock().unwrap().state != "ready" { emit(json!({ "type": "state", "state": "starting" })); self.start(&engine.http).await?; }
+            task.await
+        }.await;
+        if result.is_err() { self.seal_dangling(); emit(json!({ "type": "state", "state": "error" })); }
+        self.busy.store(false, Ordering::SeqCst);
+        result
+    }
+
+    pub async fn send(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> {
+        let text = payload["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("Escribe un mensaje para Voxi.")?.to_string();
+        if self.paused.lock().unwrap().is_some() { return err("Antes responde a la acción que Voxi te ha propuesto."); }
+        let context = &payload["context"];
+        let mut parts = Vec::new();
+        if let Some(a) = context["audioPath"].as_str() { parts.push(format!("audio activo = {a}")); }
+        if let Some(s) = context["screen"].as_str() { parts.push(format!("pantalla = {s}")); }
+        if let Some(p) = context["project"].as_str().filter(|p| !p.is_empty()) { parts.push(format!("proyecto = {p}")); }
+        let line = if parts.is_empty() { String::new() } else { format!("\n\nCONTEXTO: {}", parts.join(" · ")) };
+        let emit2 = emit.clone();
+        self.guarded(engine, &emit, async move {
+            let toolset = self.tools().await;
+            self.messages.lock().unwrap().push(json!({ "role": "user", "content": clip(&text, 1500) + &line }));
+            let mut result = self.proceed(engine, toolset.clone(), Vec::new(), 0, 0, &emit2).await?;
+            if !toolset.errors.is_empty() { result["warnings"] = json!(toolset.errors); }
+            Ok(result)
+        }).await
+    }
+
+    pub async fn confirm(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> {
+        let id = payload["id"].as_str().unwrap_or("");
+        let paused = { let mut p = self.paused.lock().unwrap(); if p.as_ref().map(|x| x.id != id).unwrap_or(true) { return err("Esa propuesta ya no está disponible."); } p.take().unwrap() };
+        let approve = payload["approve"] == true;
+        let remember = payload["remember"] == true;
+        let emit2 = emit.clone();
+        self.guarded(engine, &emit, async move {
+            let call = paused.calls[paused.index].clone();
+            let tool = paused.toolset.get(&call.name).cloned().unwrap();
+            if approve {
+                if remember && !tool.destructive { self.allow.lock().unwrap().insert(tool.name.clone()); }
+                self.run_call(engine, &call, &paused.toolset, &emit2).await;
+            } else {
+                self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": "El usuario no ha autorizado esta acción. No la repitas salvo que te lo pida." }));
+            }
+            self.proceed(engine, paused.toolset.clone(), paused.calls.clone(), paused.index + 1, paused.rounds, &emit2).await
+        }).await
+    }
+
+    pub fn reset(&self) -> Value {
+        self.messages.lock().unwrap().clear();
+        *self.paused.lock().unwrap() = None;
+        self.allow.lock().unwrap().clear();
+        self.status()
+    }
+
+    #[cfg(test)]
+    pub fn history(&self) -> Vec<Value> { self.messages.lock().unwrap().clone() }
+}

@@ -1,13 +1,8 @@
 /* Panel flotante de Voxi: no bloquea la app y se puede arrastrar por la cabecera. */
-#voxi-panel { position: fixed; right: 22px; bottom: 44px; z-index: 80; width: min(420px, calc(100vw - 32px)); height: min(640px, calc(100vh - 120px)); display: none; flex-direction: column; overflow: hidden; border: 1px solid rgba(196, 168, 255, .38); border-radius: 18px; color: var(--text); background: linear-gradient(160deg, #1d1534 0%, #120d22 60%, #0e0a1b 100%); box-shadow: 0 30px 80px rgba(0, 0, 0, .55), 0 0 0 1px rgba(155, 107, 255, .08), 0 0 40px rgba(124, 77, 255, .18); font-size: 13px; }
+#voxi-panel { position: fixed; right: 26px; bottom: 136px; z-index: 80; width: min(420px, calc(100vw - 32px)); height: min(620px, calc(100vh - 200px)); display: none; flex-direction: column; overflow: hidden; border: 1px solid rgba(196, 168, 255, .38); border-radius: 18px; color: var(--text); background: linear-gradient(160deg, #1d1534 0%, #120d22 60%, #0e0a1b 100%); box-shadow: 0 30px 80px rgba(0, 0, 0, .55), 0 0 0 1px rgba(155, 107, 255, .08), 0 0 40px rgba(124, 77, 255, .18); font-size: 13px; }
 #voxi-panel.open { display: flex; }
 #voxi-panel header { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 8px; border-bottom: 1px solid rgba(132, 108, 186, .25); background: radial-gradient(circle at 18% 40%, rgba(155, 107, 255, .32), transparent 55%), rgba(27, 20, 48, .9); cursor: move; user-select: none; }
 .voxi-avatar { position: relative; width: 104px; height: 104px; flex: none; }
-.voxi-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .25s ease; filter: drop-shadow(0 6px 14px rgba(124, 77, 255, .45)); }
-.voxi-avatar img.next { opacity: 0; }
-.voxi-avatar.bob img { animation: voxi-bob 3.2s ease-in-out infinite; }
-.voxi-avatar.busy img { animation: voxi-bob 1.1s ease-in-out infinite; }
-@keyframes voxi-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 #voxi-panel h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
 #voxi-panel h2 span { color: var(--gold); }
 #voxi-state { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
@@ -50,4 +45,18 @@
 .voxi-servers-dialog p { color: var(--muted); font-size: 12px; line-height: 1.55; }
 .voxi-servers-dialog textarea { min-height: 260px; font-family: Consolas, monospace; font-size: 12px; white-space: pre; }
 .voxi-servers-dialog .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
-@media (prefers-reduced-motion: reduce) { .voxi-avatar img { animation: none !important; transition: none; } }
+.voxi-sprite { width: 100%; height: 100%; background-repeat: no-repeat; background-size: 400% 100%; background-position: 0 0; filter: drop-shadow(0 6px 14px rgba(124, 77, 255, .45)); }
+/* Botón de asistente: flotante, abajo a la derecha, por encima de la barra de estado. */
+#voxi-launcher { position: fixed; right: 26px; bottom: 46px; z-index: 81; width: 78px; height: 78px; display: grid; place-items: center; isolation: isolate; border: 2px solid #b894ff; border-radius: 50%; background: radial-gradient(circle, #6a3cac, #21193e 70%); box-shadow: 0 0 22px #9160ff80; cursor: pointer; }
+#voxi-launcher::before { content: ''; position: absolute; inset: -6px; border: 1px solid #ad79ff80; border-radius: 50%; animation: voxi-pulse 2.4s infinite; }
+#voxi-launcher .wave-icon { width: 62px; height: 62px; filter: drop-shadow(0 0 5px #ad79ff); pointer-events: none; }
+#voxi-launcher:hover { box-shadow: 0 0 30px #a87cff; }
+#voxi-launcher:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+#voxi-launcher[aria-expanded="true"] { border-color: var(--gold); }
+#voxi-launcher.busy::before { border-style: dashed; border-color: #ffd27a; animation: voxi-spin 1.6s linear infinite; }
+#voxi-launcher .voxi-badge { position: absolute; top: -2px; right: -2px; display: none; width: 24px; height: 24px; place-items: center; border-radius: 50%; color: #1d1206; background: var(--gold); font-weight: 900; box-shadow: 0 0 12px rgba(242, 180, 65, .8); }
+#voxi-launcher.needs .voxi-badge { display: grid; }
+#voxi-launcher.needs { border-color: var(--gold); }
+@keyframes voxi-pulse { 0%, 100% { opacity: .4; transform: scale(1); } 50% { opacity: 1; transform: scale(1.05); } }
+@keyframes voxi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #voxi-launcher::before { animation: none !important; } }

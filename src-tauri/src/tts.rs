@@ -1,0 +1,433 @@
+//! Generación de voz. Edge (WebSocket propio), Azure (REST) y Matxa (API de Gradio) son nativos en Rust;
+//! Qwen, MeloTTS y la clonación siguen usando sus motores locales (componentes opcionales con su Python).
+use crate::audio::{self, path_str};
+use crate::paths::Layout;
+use crate::util::{err, file_size, now_ms, output_file, run, safe_name, tail, R};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+
+pub const QWEN_SPEAKERS: [&str; 9] = ["serena", "ryan", "dylan", "aiden", "eric", "ono_anna", "sohee", "uncle_fu", "vivian"];
+pub const QWEN_LANGUAGES: [&str; 11] = ["Auto", "Spanish", "English", "Portuguese", "French", "Italian", "German", "Chinese", "Japanese", "Korean", "Russian"];
+pub const MELO_LANGUAGES: [&str; 6] = ["Español", "English", "Français", "中文", "日本語", "한국어"];
+pub const MATXA: [(&str, [&str; 2]); 4] = [("balear", ["quim", "olga"]), ("central", ["grau", "elia"]), ("nord-occidental", ["pere", "emma"]), ("valencia", ["lluc", "gina"])];
+
+fn s(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(|x| match x { Value::String(t) if !t.trim().is_empty() => Some(t.trim().to_string()), Value::Number(n) => Some(n.to_string()), _ => None })
+}
+fn signed(v: &Value, key: &str, unit: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(t)) if !t.is_empty() => {
+            let t = t.trim();
+            if t.starts_with('+') || t.starts_with('-') { t.to_string() } else { format!("+{t}") }
+        }
+        Some(Value::Number(n)) => { let x = n.as_f64().unwrap_or(0.0); format!("{}{}{unit}", if x >= 0.0 { "+" } else { "" }, x.round() as i64) }
+        _ => format!("+0{unit}"),
+    }
+}
+
+// ================= Edge TTS =================
+const TRUSTED_TOKEN: &str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+const CHROMIUM_FULL: &str = "143.0.3650.75";
+const CHROMIUM_MAJOR: &str = "143";
+const WSS: &str = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
+const VOICES: &str = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list";
+
+/// Token Sec-MS-GEC que exige el servicio de lectura de Edge (ventanas de 5 minutos).
+pub fn sec_ms_gec(unix_secs: u64) -> String {
+    let mut ticks = unix_secs + 11_644_473_600;
+    ticks -= ticks % 300;
+    let ticks = (ticks as u128) * 10_000_000;
+    let digest = Sha256::digest(format!("{ticks}{TRUSTED_TOKEN}").as_bytes());
+    hex::encode_upper(digest)
+}
+fn gec_now() -> String {
+    sec_ms_gec(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
+}
+fn edge_user_agent() -> String {
+    format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CHROMIUM_MAJOR}.0.0.0 Safari/537.36 Edg/{CHROMIUM_MAJOR}.0.0.0")
+}
+fn muid() -> String {
+    hex::encode_upper(rand::random::<[u8; 16]>())
+}
+fn js_date() -> String {
+    // Formato que espera el servicio: "Mon Dec 21 2026 14:00:00 GMT+0000 (Coordinated Universal Time)".
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let days = secs.div_euclid(86400);
+    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][(days.rem_euclid(7)) as usize];
+    let stamp = crate::util::timestamp();
+    let (date, time) = stamp.split_once(' ').unwrap();
+    let parts: Vec<&str> = date.split('-').collect();
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][parts[1].parse::<usize>().unwrap_or(1) - 1];
+    format!("{weekday} {month} {} {} {time} GMT+0000 (Coordinated Universal Time)", parts[2], parts[0])
+}
+pub fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+pub fn edge_voice_name(short: &str) -> String {
+    // es-ES-ElviraNeural → Microsoft Server Speech Text to Speech Voice (es-ES, ElviraNeural)
+    let parts: Vec<&str> = short.splitn(3, '-').collect();
+    if parts.len() == 3 { format!("Microsoft Server Speech Text to Speech Voice ({}-{}, {})", parts[0], parts[1], parts[2]) } else { short.to_string() }
+}
+/// Trozos de como mucho `max` bytes, cortando en espacios: el servicio rechaza textos largos en un solo mensaje.
+pub fn split_text(text: &str, max: usize) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for word in text.split_inclusive(char::is_whitespace) {
+        if current.len() + word.len() > max && !current.is_empty() {
+            chunks.push(current.trim().to_string());
+            current.clear();
+        }
+        current.push_str(word);
+    }
+    if !current.trim().is_empty() { chunks.push(current.trim().to_string()); }
+    chunks
+}
+
+async fn edge_chunk(text: &str, voice: &str, rate: &str, pitch: &str) -> R<Vec<u8>> {
+    let connection = uuid::Uuid::new_v4().simple().to_string();
+    let url = format!("{WSS}?TrustedClientToken={TRUSTED_TOKEN}&ConnectionId={connection}&Sec-MS-GEC={}&Sec-MS-GEC-Version=1-{CHROMIUM_FULL}", gec_now());
+    let mut request = url.into_client_request().map_err(|e| e.to_string())?;
+    let h = request.headers_mut();
+    for (k, v) in [("Pragma", "no-cache".to_string()), ("Cache-Control", "no-cache".to_string()), ("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold".to_string()), ("User-Agent", edge_user_agent()), ("Accept-Encoding", "gzip, deflate, br".to_string()), ("Accept-Language", "en-US,en;q=0.9".to_string()), ("Cookie", format!("muid={};", muid()))] {
+        h.insert(k, v.parse().map_err(|_| "cabecera no válida".to_string())?);
+    }
+    let (mut ws, _) = tokio::time::timeout(std::time::Duration::from_secs(20), tokio_tungstenite::connect_async(request)).await
+        .map_err(|_| "Edge TTS no responde (¿hay conexión a Internet?).".to_string())?
+        .map_err(|e| format!("No se pudo conectar con Edge TTS: {e}"))?;
+    let date = js_date();
+    let config = format!("X-Timestamp:{date}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{{\"context\":{{\"synthesis\":{{\"audio\":{{\"metadataoptions\":{{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"}},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}}}}}\r\n");
+    ws.send(Message::Text(config)).await.map_err(|e| e.to_string())?;
+    let ssml = format!("<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='{}'><prosody pitch='{}' rate='{}' volume='+0%'>{}</prosody></voice></speak>", edge_voice_name(voice), pitch, rate, xml_escape(text));
+    let request_id = uuid::Uuid::new_v4().simple().to_string();
+    ws.send(Message::Text(format!("X-RequestId:{request_id}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:{date}Z\r\nPath:ssml\r\n\r\n{ssml}"))).await.map_err(|e| e.to_string())?;
+    let mut audio = Vec::new();
+    loop {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(60), ws.next()).await.map_err(|_| "Edge TTS dejó de responder.".to_string())?;
+        match next {
+            Some(Ok(Message::Text(t))) if t.contains("Path:turn.end") => break,
+            Some(Ok(Message::Binary(data))) if data.len() >= 2 => {
+                let header_len = u16::from_be_bytes([data[0], data[1]]) as usize;
+                if data.len() < 2 + header_len { continue; }
+                let headers = String::from_utf8_lossy(&data[2..2 + header_len]);
+                if headers.contains("Path:audio") { audio.extend_from_slice(&data[2 + header_len..]); }
+            }
+            Some(Ok(Message::Close(_))) | None => break,
+            Some(Err(e)) => return err(format!("Edge TTS: {e}")),
+            _ => {}
+        }
+    }
+    let _ = ws.close(None).await;
+    if audio.is_empty() { return err("Edge TTS no devolvió audio. Comprueba la voz y la conexión."); }
+    Ok(audio)
+}
+
+pub async fn edge_generate(layout: &Layout, msg: &Value) -> R<Value> {
+    let text = s(msg, "text").ok_or("Escribe un texto antes de generar audio.")?;
+    if text.chars().count() > 100_000 { return err("El texto supera el límite de 100.000 caracteres."); }
+    let voice = s(msg, "voice").unwrap_or_else(|| "es-ES-ElviraNeural".into());
+    if !regex::Regex::new(r"^[A-Za-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z0-9-]+$").unwrap().is_match(&voice) { return err("Voz Edge no válida."); }
+    let rate = signed(msg, "rate", "%");
+    let pitch = signed(msg, "pitch", "Hz");
+    let mut audio = Vec::new();
+    for chunk in split_text(&text, 3000) { audio.extend(edge_chunk(&chunk, &voice, &rate, &pitch).await?); }
+    let mut output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| "edge_render".into()), ".mp3");
+    std::fs::write(&output, &audio).map_err(|e| e.to_string())?;
+    let volume = audio::parse_percent(msg, "volume");
+    if volume.abs() > 0.01 {
+        let adjusted = audio::render(layout, &json!({ "input_path": path_str(&output), "volume": volume, "effect": "none", "name": "edge_volume" })).await?;
+        let _ = std::fs::remove_file(&output);
+        output = PathBuf::from(adjusted["path"].as_str().unwrap_or_default());
+    }
+    Ok(json!({ "path": path_str(&output), "voice": voice, "engine": "edge", "volume": volume, "bytes": file_size(&output) }))
+}
+
+pub async fn edge_voices(http: &reqwest::Client) -> R<Vec<Value>> {
+    let url = format!("{VOICES}?trustedclienttoken={TRUSTED_TOKEN}&Sec-MS-GEC={}&Sec-MS-GEC-Version=1-{CHROMIUM_FULL}", gec_now());
+    let response = http.get(url).header("User-Agent", edge_user_agent()).header("Authority", "speech.platform.bing.com").send().await.map_err(|e| format!("No se pudo consultar las voces de Edge: {e}"))?;
+    if !response.status().is_success() { return err(format!("Edge respondió {} al pedir las voces.", response.status())); }
+    let list: Vec<Value> = response.json().await.map_err(|e| e.to_string())?;
+    Ok(list.iter().filter_map(|v| {
+        let short = v.get("ShortName")?.as_str()?;
+        Some(json!({ "short_name": short, "locale": v.get("Locale"), "gender": v.get("Gender"), "friendly_name": v.get("FriendlyName") }))
+    }).collect())
+}
+
+// ================= Azure (REST) =================
+pub async fn azure_generate(layout: &Layout, http: &reqwest::Client, msg: &Value) -> R<Value> {
+    let text = s(msg, "text").ok_or("Escribe un texto antes de generar audio.")?;
+    let key = s(msg, "key").or_else(|| std::env::var("SPEECH_KEY").ok()).or_else(|| std::env::var("AZURE_SPEECH_KEY").ok()).unwrap_or_default();
+    let region = s(msg, "region").or_else(|| std::env::var("SPEECH_REGION").ok()).or_else(|| std::env::var("AZURE_SPEECH_REGION").ok()).unwrap_or_default();
+    if key.is_empty() || region.is_empty() { return err("Azure Speech necesita la clave y la región."); }
+    if !region.chars().all(|c| c.is_ascii_alphanumeric()) { return err("Región de Azure no válida."); }
+    let voice = s(msg, "voice").unwrap_or_else(|| "es-ES-ElviraNeural".into());
+    let locale: String = voice.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
+    let ssml = format!("<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{}\"><voice name=\"{}\"><prosody rate=\"{}\" pitch=\"{}\" volume=\"{}\">{}</prosody></voice></speak>", xml_escape(&locale), xml_escape(&voice), xml_escape(&signed(msg, "rate", "%")), xml_escape(&signed(msg, "pitch", "Hz")), xml_escape(&signed(msg, "volume", "%")), xml_escape(&text));
+    let response = http.post(format!("https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"))
+        .header("Ocp-Apim-Subscription-Key", key).header("Content-Type", "application/ssml+xml")
+        .header("X-Microsoft-OutputFormat", "riff-24khz-16bit-mono-pcm").header("User-Agent", "VS-Voxi")
+        .body(ssml).send().await.map_err(|e| format!("Azure Speech no responde: {e}"))?;
+    if !response.status().is_success() { return err(format!("Azure Speech respondió {}: revisa la clave, la región y la voz.", response.status())); }
+    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
+    let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| "azure_render".into()), ".wav");
+    std::fs::write(&output, &bytes).map_err(|e| e.to_string())?;
+    Ok(json!({ "path": path_str(&output), "voice": voice, "engine": "azure", "bytes": file_size(&output) }))
+}
+
+// ================= Matxa (Gradio en Hugging Face) =================
+const MATXA_SPACE: &str = "https://projecte-aina-matxa-alvocat-tts-ca.hf.space";
+async fn gradio_call(http: &reqwest::Client, api: &str, data: Value) -> R<Value> {
+    let mut last = String::new();
+    for prefix in ["/gradio_api/call", "/call"] {
+        let started = http.post(format!("{MATXA_SPACE}{prefix}/{api}")).json(&json!({ "data": data })).send().await;
+        let Ok(started) = started else { last = "Matxa no responde (¿hay conexión?).".into(); continue };
+        if !started.status().is_success() { last = format!("Matxa respondió {}", started.status()); continue; }
+        let event: Value = started.json().await.map_err(|e| e.to_string())?;
+        let id = event["event_id"].as_str().ok_or("Matxa no devolvió un trabajo.")?.to_string();
+        let body = http.get(format!("{MATXA_SPACE}{prefix}/{api}/{id}")).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+        let mut event_name = "";
+        for line in body.lines() {
+            if let Some(name) = line.strip_prefix("event:") { event_name = name.trim(); }
+            if let Some(payload) = line.strip_prefix("data:") {
+                if event_name == "complete" { return serde_json::from_str(payload.trim()).map_err(|e| e.to_string()); }
+                if event_name == "error" { return err(format!("Matxa devolvió un error: {}", payload.trim())); }
+            }
+        }
+        last = "Matxa no terminó la generación.".into();
+    }
+    err(last)
+}
+pub async fn matxa_generate(layout: &Layout, http: &reqwest::Client, msg: &Value) -> R<Value> {
+    let text = s(msg, "text").ok_or("Escribe un texto antes de generar audio.")?;
+    if text.chars().count() > 500 { return err("Matxa limita el texto a 500 caracteres por generación."); }
+    let accent = s(msg, "accent").unwrap_or_else(|| "balear".into());
+    let speakers = MATXA.iter().find(|(a, _)| *a == accent).map(|(_, v)| *v).ok_or("Acento Matxa no válido.")?;
+    let speaker = s(msg, "voice").filter(|v| speakers.contains(&v.as_str())).unwrap_or_else(|| speakers[0].to_string());
+    let temperature: f64 = s(msg, "temperature").and_then(|v| v.parse().ok()).unwrap_or(0.2);
+    let length: f64 = s(msg, "length_scale").and_then(|v| v.parse().ok()).unwrap_or(0.89);
+    let _ = gradio_call(http, "rs_change", json!([accent])).await;
+    let result = gradio_call(http, "predict", json!([text, accent, speaker, temperature, length])).await?;
+    let file = result.get(0).cloned().unwrap_or(Value::Null);
+    let url = file.get("url").and_then(Value::as_str).map(str::to_string)
+        .or_else(|| file.get("path").and_then(Value::as_str).map(|p| format!("{MATXA_SPACE}/gradio_api/file={p}")))
+        .ok_or("Matxa no devolvió un audio.")?;
+    if !url.starts_with(MATXA_SPACE) { return err("Matxa devolvió un enlace inesperado."); }
+    let bytes = http.get(&url).send().await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
+    let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| "matxa_render".into()), ".wav");
+    std::fs::write(&output, &bytes).map_err(|e| e.to_string())?;
+    let output = audio::adjust(layout, output, msg, "matxa_adjusted").await?;
+    Ok(json!({ "path": path_str(&output), "voice": speaker, "engine": "matxa", "bytes": file_size(&output) }))
+}
+
+// ================= Motores locales (componentes) =================
+fn local_env(layout: &Layout) -> Vec<(String, String)> {
+    let mut env = vec![("PYTHONUTF8".to_string(), "1".to_string()), ("PYTHONDONTWRITEBYTECODE".into(), "1".into())];
+    if let Some(hf) = layout.hf_home() {
+        env.push(("HF_HOME".into(), path_str(&hf)));
+        env.push(("HF_HUB_CACHE".into(), path_str(&hf.join("hub"))));
+    }
+    if let Some(ff) = layout.ffmpeg().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        let path = std::env::var("PATH").unwrap_or_default();
+        env.push(("PATH".into(), format!("{}{}{}", path_str(&ff), if cfg!(windows) { ";" } else { ":" }, path)));
+    }
+    env
+}
+async fn run_local(layout: &Layout, python: &Path, args: Vec<String>, label: &str) -> R<()> {
+    let out = run(python, &args, Some(&layout.engine_root), &local_env(layout), 1800).await?;
+    if out.status != 0 {
+        let detail = if out.stderr.trim().is_empty() { String::from_utf8_lossy(&out.stdout).to_string() } else { out.stderr };
+        let detail = if detail.trim().is_empty() { format!("{label} falló sin detalle.") } else { detail };
+        return err(tail(&detail, 4000));
+    }
+    Ok(())
+}
+fn need(layout: &Layout, venv: &str, script: &str, component: &str) -> R<(PathBuf, PathBuf)> {
+    let python = layout.venv_python(venv);
+    let script = layout.engine_script(script);
+    match python {
+        Some(p) if script.exists() => Ok((p, script)),
+        _ => err(format!("Este motor necesita el componente «{component}». Instálalo en Configuración → Componentes.")),
+    }
+}
+
+pub async fn local_generate(layout: &Layout, engine: &str, msg: &Value) -> R<Value> {
+    let text = s(msg, "text").ok_or("Escribe un texto antes de generar audio.")?;
+    let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| engine.into()), ".wav");
+    let (python, script, args) = match engine {
+        "qwen" => {
+            let (p, sc) = need(layout, ".venv_qwen", "qwen_local_generate.py", "Qwen3 TTS y clonación")?;
+            let mut a = vec![path_str(&sc), "--text".into(), text, "--output".into(), path_str(&output), "--speaker".into(), s(msg, "voice").unwrap_or_else(|| "serena".into()), "--language".into(), s(msg, "language").unwrap_or_else(|| "Spanish".into()), "--model".into(), s(msg, "model").unwrap_or_else(|| "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice".into())];
+            if let Some(i) = s(msg, "instruct") { a.extend(["--instruct".into(), i]); }
+            (p, sc, a)
+        }
+        "melo" => {
+            let (p, sc) = need(layout, ".venv_melo", "melo_local_generate.py", "MeloTTS y OpenVoice V2")?;
+            let speed: f64 = s(msg, "speed").and_then(|v| v.parse().ok()).unwrap_or(1.0);
+            let a = vec![path_str(&sc), "--text".into(), text, "--output".into(), path_str(&output), "--language".into(), s(msg, "language").unwrap_or_else(|| "Español".into()), "--speaker".into(), s(msg, "voice").unwrap_or_else(|| "ES".into()), "--speed".into(), format!("{}", speed.clamp(0.5, 2.0))];
+            (p, sc, a)
+        }
+        _ => return err("Motor de voz no válido."),
+    };
+    let _ = script;
+    run_local(layout, &python, args, engine).await?;
+    if file_size(&output) == 0 { return err(format!("{engine} terminó sin generar audio.")); }
+    let output = audio::adjust(layout, output, msg, &format!("{engine}_adjusted")).await?;
+    Ok(json!({ "path": path_str(&output), "voice": s(msg, "voice").unwrap_or_default(), "engine": engine, "bytes": file_size(&output) }))
+}
+
+pub async fn generate(layout: &Layout, http: &reqwest::Client, msg: &Value) -> R<Value> {
+    match s(msg, "engine").unwrap_or_else(|| "edge".into()).to_lowercase().as_str() {
+        "edge" => edge_generate(layout, msg).await,
+        "azure" => azure_generate(layout, http, msg).await,
+        "matxa" => matxa_generate(layout, http, msg).await,
+        "qwen" => local_generate(layout, "qwen", msg).await,
+        "melo" => local_generate(layout, "melo", msg).await,
+        _ => err("Motor de voz no válido."),
+    }
+}
+
+// ================= Perfiles de clonación =================
+pub fn profiles_file(layout: &Layout) -> PathBuf { layout.voices.join("profiles.json") }
+fn legacy_profiles_file(layout: &Layout) -> PathBuf { layout.engine_root.join("config").join("voice_profiles.json") }
+
+pub fn read_profiles(layout: &Layout) -> serde_json::Map<String, Value> {
+    for file in [profiles_file(layout), legacy_profiles_file(layout)] {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) { return map; }
+        }
+    }
+    serde_json::Map::new()
+}
+fn sample_path(layout: &Layout, value: &str) -> PathBuf {
+    let p = PathBuf::from(value);
+    if p.is_absolute() { return p; }
+    let in_voices = layout.voices.join(&p);
+    if in_voices.exists() { in_voices } else { layout.engine_root.join(p) }
+}
+pub fn list_profiles(layout: &Layout) -> Vec<Value> {
+    let mut list: Vec<Value> = read_profiles(layout).into_iter().map(|(name, p)| {
+        let sample = p.get("sample").or_else(|| p.get("reference_audio")).and_then(Value::as_str).unwrap_or("");
+        json!({ "name": name, "language": p.get("language").and_then(Value::as_str).unwrap_or("es"), "sample": if sample.is_empty() { String::new() } else { path_str(&sample_path(layout, sample)) }, "reference_text": p.get("ref_text").or_else(|| p.get("reference_text")).and_then(Value::as_str).unwrap_or("") })
+    }).collect();
+    list.sort_by_key(|v| v["name"].as_str().unwrap_or("").to_lowercase());
+    list
+}
+pub fn save_profile(layout: &Layout, msg: &Value) -> R<Value> {
+    let name = s(msg, "name").ok_or("Falta el nombre del perfil.")?;
+    let sample = crate::util::existing_file(s(msg, "sample_path").as_deref())?;
+    if !sample.extension().map(|e| e.eq_ignore_ascii_case("wav")).unwrap_or(false) { return err("La muestra de clonación debe ser un archivo WAV."); }
+    let reference = s(msg, "reference_text").ok_or("Falta la transcripción exacta de la muestra WAV.")?;
+    let language = s(msg, "language").unwrap_or_else(|| "es".into()).to_lowercase();
+    let samples = layout.voices.join("samples");
+    std::fs::create_dir_all(&samples).map_err(|e| e.to_string())?;
+    let target = samples.join(format!("{}.wav", safe_name(&name, "voz")));
+    if target != sample { std::fs::copy(&sample, &target).map_err(|e| e.to_string())?; }
+    let relative = format!("samples/{}", target.file_name().unwrap().to_string_lossy());
+    let mut profiles = read_profiles(layout);
+    profiles.insert(name.clone(), json!({ "sample": relative, "reference_audio": relative, "language": language, "ref_text": reference, "reference_text": reference, "updated_at": crate::util::timestamp() }));
+    std::fs::write(profiles_file(layout), serde_json::to_string_pretty(&Value::Object(profiles)).unwrap()).map_err(|e| e.to_string())?;
+    Ok(json!({ "name": name, "sample": path_str(&target), "language": language, "reference_text": reference }))
+}
+
+pub async fn clone_generate(layout: &Layout, msg: &Value) -> R<Value> {
+    let profile_name = s(msg, "profile").ok_or("Selecciona un perfil de voz clonada.")?;
+    let text = s(msg, "text").ok_or("Escribe el texto que quieres generar con la voz clonada.")?;
+    let profiles = read_profiles(layout);
+    let profile = profiles.get(&profile_name).ok_or("Selecciona un perfil de voz clonada.")?;
+    let sample = sample_path(layout, profile.get("sample").or_else(|| profile.get("reference_audio")).and_then(Value::as_str).unwrap_or(""));
+    if !sample.exists() { return err(format!("No existe la muestra del perfil: {}", sample.display())); }
+    let reference = profile.get("ref_text").or_else(|| profile.get("reference_text")).and_then(Value::as_str).unwrap_or("").to_string();
+    if reference.is_empty() { return err("El perfil no tiene transcripción de referencia."); }
+    let language = profile.get("language").and_then(Value::as_str).unwrap_or("es").to_lowercase();
+    let engine = s(msg, "engine").unwrap_or_else(|| "qwen".into()).to_lowercase();
+    let temp = output_file(&layout.outputs, "clone_source", ".wav");
+    if engine == "openvoice" || engine == "openvoice_v2" {
+        let (python, script) = need(layout, ".venv_melo", "openvoice_local_generate.py", "MeloTTS y OpenVoice V2")?;
+        let speed = (1.0 + audio::parse_percent(msg, "rate") / 100.0).clamp(0.5, 2.0);
+        run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), language, "--ref-audio".into(), path_str(&sample), "--checkpoints".into(), path_str(&layout.engine_root.join("runtime").join("openvoice").join("checkpoints_v2")), "--speed".into(), format!("{speed}")], "OpenVoice").await?;
+    } else {
+        let (python, script) = need(layout, ".venv_qwen", "qwen_local_generate.py", "Qwen3 TTS y clonación")?;
+        let names = [("es", "Spanish"), ("en", "English"), ("fr", "French"), ("it", "Italian"), ("de", "German"), ("pt", "Portuguese"), ("zh", "Chinese"), ("ja", "Japanese"), ("ko", "Korean"), ("ru", "Russian")];
+        let lang = names.iter().find(|(k, _)| *k == language).map(|(_, v)| *v).unwrap_or("Spanish");
+        run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), lang.into(), "--model".into(), "Qwen/Qwen3-TTS-12Hz-0.6B-Base".into(), "--ref-audio".into(), path_str(&sample), "--ref-text".into(), reference], "Qwen3").await?;
+    }
+    if !temp.exists() { return err("El motor de clonación no generó el WAV esperado."); }
+    let rendered = audio::render(layout, &json!({ "input_path": path_str(&temp), "volume": audio::parse_percent(msg, "volume"), "effect": "none", "name": "clone_render" })).await?;
+    let _ = std::fs::remove_file(&temp);
+    Ok(json!({ "path": rendered["path"], "bytes": rendered["bytes"], "profile": profile_name, "engine": engine }))
+}
+
+// ================= Catálogo y estado =================
+pub async fn catalog(layout: &Layout, http: &reqwest::Client, msg: &Value) -> Value {
+    let requested = s(msg, "engine").unwrap_or_default().to_lowercase();
+    let include_voices = msg.get("include_voices").and_then(Value::as_bool).unwrap_or(true);
+    let qwen = layout.venv_python(".venv_qwen").is_some() && layout.engine_script("qwen_local_generate.py").exists();
+    let melo = layout.venv_python(".venv_melo").is_some() && layout.engine_script("melo_local_generate.py").exists();
+    let azure = std::env::var("SPEECH_KEY").or_else(|_| std::env::var("AZURE_SPEECH_KEY")).is_ok();
+    let mut edge = json!({ "id": "edge", "name": "Edge TTS", "available": true, "local": false, "requires_internet": true, "languages": [], "voices": [], "limits": { "max_characters": 100000 } });
+    if include_voices && (requested.is_empty() || requested == "edge") {
+        match edge_voices(http).await {
+            Ok(voices) => {
+                let mut locales: Vec<String> = voices.iter().filter_map(|v| v["locale"].as_str().map(str::to_string)).collect();
+                locales.sort(); locales.dedup();
+                edge["voices"] = json!(voices);
+                edge["languages"] = json!(locales);
+            }
+            Err(e) => edge["catalog_error"] = json!(e),
+        }
+    }
+    let profiles: Vec<Value> = list_profiles(layout).iter().map(|p| p["name"].clone()).collect();
+    let mut engines = vec![
+        edge,
+        json!({ "id": "azure", "name": "Azure Speech", "available": azure, "local": false, "requires_internet": true, "languages": ["es-ES"], "voices": [std::env::var("AZURE_SPEECH_VOICE").unwrap_or_else(|_| "es-ES-ElviraNeural".into())], "limits": { "credentials_required": true } }),
+        json!({ "id": "qwen", "name": "Qwen TTS", "available": qwen, "local": true, "requires_internet": false, "languages": QWEN_LANGUAGES, "voices": QWEN_SPEAKERS, "models": ["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "Qwen/Qwen3-TTS-12Hz-0.6B-Base"], "component": "qwen" }),
+        json!({ "id": "melo", "name": "MeloTTS", "available": melo, "local": true, "requires_internet": false, "languages": MELO_LANGUAGES, "voices": ["ES", "EN", "FR", "ZH", "JP", "KR"], "limits": { "model_speed_min": 0.5, "model_speed_max": 2.0 }, "component": "melo" }),
+        json!({ "id": "matxa", "name": "Matxa alVoCat CA", "available": true, "local": false, "requires_internet": true, "languages": ["Català"], "accents": MATXA.iter().map(|(a, v)| (a.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(), "voices": ["elia", "emma", "gina", "grau", "lluc", "olga", "pere", "quim"], "limits": { "max_characters": 500 } }),
+        json!({ "id": "clone", "name": "Clonador de voz", "available": qwen || melo, "local": true, "requires_internet": false, "engines": ["qwen", "openvoice"], "profiles": profiles }),
+    ];
+    if !requested.is_empty() { engines.retain(|e| e["id"] == requested.as_str()); }
+    let mut output_profiles: Vec<&str> = audio::PROFILES.to_vec();
+    output_profiles.extend(["universal_pack", "asterisk_pack"]);
+    json!({ "engines": engines, "output_profiles": output_profiles, "adjustments": { "rate": [-50, 50], "pitch_hz": [-100, 100], "volume": [-50, 50] } })
+}
+
+pub fn status(layout: &Layout) -> Value {
+    let ffmpeg = layout.ffmpeg();
+    json!({
+        "ready": ffmpeg.is_some(),
+        "ffmpeg": ffmpeg.map(|p| path_str(&p)),
+        "engine_root": path_str(&layout.engine_root),
+        "output_root": path_str(&layout.outputs),
+        "engines": [
+            { "id": "edge", "name": "Edge TTS", "state": "ready" },
+            { "id": "azure", "name": "Azure Speech", "state": "ready" },
+            { "id": "matxa", "name": "Matxa alVoCat CA", "state": "ready" },
+            { "id": "qwen", "name": "Qwen TTS", "state": if layout.venv_python(".venv_qwen").is_some() { "available" } else { "component" } },
+            { "id": "melo", "name": "MeloTTS", "state": if layout.venv_python(".venv_melo").is_some() { "available" } else { "component" } },
+        ],
+        "time": now_ms() as u64,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn token_gec_estable() {
+        // Mismo resultado dentro de la misma ventana de 5 minutos y distinto en la siguiente.
+        assert_eq!(sec_ms_gec(1_798_000_000), sec_ms_gec(1_798_000_100));
+        assert_ne!(sec_ms_gec(1_798_000_000), sec_ms_gec(1_798_000_400));
+        assert_eq!(sec_ms_gec(1_798_000_000).len(), 64);
+    }
+    #[test]
+    fn voz_y_textos() {
+        assert_eq!(edge_voice_name("es-ES-ElviraNeural"), "Microsoft Server Speech Text to Speech Voice (es-ES, ElviraNeural)");
+        assert_eq!(xml_escape("a<b & 'c'"), "a&lt;b &amp; &apos;c&apos;");
+        let chunks = split_text(&"palabra ".repeat(1000), 3000);
+        assert!(chunks.len() == 3 && chunks.iter().all(|c| c.len() <= 3000));
+        assert_eq!(signed(&json!({ "rate": 5 }), "rate", "%"), "+5%");
+        assert_eq!(signed(&json!({ "pitch": "-3Hz" }), "pitch", "Hz"), "-3Hz");
+    }
+}

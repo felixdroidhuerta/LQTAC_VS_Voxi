@@ -1,45 +1,56 @@
-# VS Voxi · Voice Studio by LQTAC
+# VS Voxi 2 · Voice Studio by LQTAC
 
-<img src="assets/voxi-icon.png" alt="Voxi" width="120" align="right" />
+<img src="src/assets/voxi-icon.png" alt="Voxi" width="120" align="right" />
 
-VS Voxi es la edición de Voice Studio con **Voxi**, un asistente con IA local que habla contigo por escrito y usa las herramientas MCP del programa por ti. Parte de [LQTAC_VS_Electron](https://github.com/felixdroidhuerta/LQTAC_VS_Electron) (se conserva su historial) y mantiene todas sus herramientas: generación con Edge, Azure, Qwen, MeloTTS y Matxa; clonador; STT; editor con FX, fusión, conversión e IDTAG; proyectos `.tacvs`; y el servidor MCP para Claude y Codex.
+VS Voxi es Voice Studio con **Voxi**, un asistente con IA local que habla contigo por escrito y usa las herramientas del programa por ti. La versión 2 está hecha con **Tauri y Rust**: un solo ejecutable nativo con la interfaz dentro, **sin Electron, sin Node y sin Python** en la base.
 
-## Novedades frente a VS Electron
+Conserva todas las herramientas: generación con Edge, Azure, Qwen, MeloTTS y Matxa; clonador; STT; editor con FX, EQ, recortes y división; fusión; conversión con todos los perfiles, incluidos los de Asterisk; IDTAG con carátula; proyectos `.tacvs` y servidor MCP para Claude y Codex.
 
-- **Voxi**: panel flotante con el personaje (9 expresiones), modelo local con llama.cpp + Qwen3, como Qbit en Cinema Studio, y acceso a las 18 herramientas MCP de Voice Studio. Puede usar también otros servidores MCP, por ejemplo Cinema Studio. Consulta datos por su cuenta, pero **pide permiso antes de crear cualquier archivo** y no puede borrar proyectos.
-- **Instalador ligero** (Inno Setup) con desinstalador. Lleva la app y el motor de voz base; los componentes pesados (Qwen3 y clonación, MeloTTS y OpenVoice, STT, IA de Voxi) se eligen en el asistente y se descargan de las Releases con comprobación SHA-256. También se instalan y desinstalan después desde **Configuración → Componentes**.
-- **Construcción más eficiente**: `build/build-app.cjs` es incremental (una recompilación sin cambios tarda menos de un segundo), copia el motor con una lista de lo necesario (sin modelos, venvs opcionales, descargas, registros, ffplay ni perfiles personales) y quita de Electron los idiomas que no se usan. Ya no depende de una carpeta fija en Documentos.
-- **Ejecución más eficiente**: un único puente Python compartido por la ventana, el MCP y Voxi, que atiende varias peticiones a la vez (una clonación larga ya no bloquea el editor). El análisis de onda es unas 2 veces más rápido, la lista de proyectos ya no pasa FFmpeg por cada proyecto cada vez que se abre, la conversión por lotes hace 3 archivos a la vez y el motor arranca mientras se pinta la ventana.
-- Colores, icono e instalador con la identidad de Voxi.
+## Qué cambia frente a la 1.0 (Electron)
 
-## Uso
+| | 1.0 · Electron | 2.0 · Tauri/Rust |
+|---|---|---|
+| Interfaz | Chromium + Node incluidos (~240 MB) | WebView2 de Windows (ya está en el sistema) |
+| Lógica | `main.cjs` + puente Python (`voice_bridge.py`) | Un ejecutable Rust (`src-tauri/`) |
+| Edge TTS | Paquete Python `edge-tts` | Protocolo propio en Rust (WebSocket) |
+| Azure | SDK de Python | API REST |
+| Matxa | `gradio_client` (Python) | API HTTP de Gradio |
+| Audio (onda, FX, conversión, IDTAG) | Python + FFmpeg | Rust + FFmpeg |
+| Velocidad/tono de Qwen y Melo | SoX | FFmpeg |
+| Servidor MCP | `ELECTRON_RUN_AS_NODE` + `server.cjs` | `VS Voxi.exe --mcp` |
+| Python | Siempre (3.11 y 3.12, tres entornos) | Solo dentro de los componentes Qwen y MeloTTS |
 
-Instala `VS_Voxi_Setup_<versión>.exe` desde **Releases**. No necesita administrador. La carpeta instalada también sirve como portable. El manual (Ayuda → Manual) explica Voxi y los componentes.
+Qwen3-TTS, MeloTTS, OpenVoice y faster-whisper siguen siendo componentes opcionales que traen su propio Python. Son la siguiente fase de la migración (Qwen3-TTS en GGUF con GGML; Kokoro o Piper con sherpa-onnx).
+
+## Voxi
+
+- **Botón de asistente** flotante, abajo a la derecha. Muestra «!» cuando Voxi espera tu permiso y un anillo que gira mientras trabaja.
+- **Animaciones con sentido**: cada gesto se hace una vez y Voxi se queda en la pose final (escuchar, pensar, avisar, celebrar, dormirse). Solo «trabajando» y «hablando» se repiten, y solo mientras dura la acción. Al cambiar de estado hace el gesto de salida (por ejemplo, despertarse al revés de dormirse).
+- Modelo local con llama.cpp + Qwen3, como Qbit. También puede usar cualquier servidor compatible con OpenAI con `VOXI_LLAMA_URL`.
+- Usa las 18 herramientas MCP de Voice Studio y las de otros servidores MCP. Lo que solo lee se ejecuta solo; antes de crear archivos te pide permiso; no puede borrar proyectos.
 
 ## Desarrollo
 
-```powershell
-pnpm install
-pnpm start          # usa el motor Python de ..\LQTAC_VS (o $env:LQTAC_VOICE_SOURCE_ROOT)
-pnpm test           # pruebas de rutas, componentes, MCP real y bucle de Voxi
-pnpm mcp            # servidor MCP stdio
-```
-
-Para probar Voxi en desarrollo, prepara su módulo y cópialo como `voxi\` en la raíz del repositorio:
+Requisitos: Rust estable. En Linux, además, WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev`).
 
 ```powershell
-powershell -File build\prepare-voxi-module.ps1 -FromQbit "C:\ruta\Cinema Studio\qbit"   # o -Model <archivo .gguf>
-Copy-Item voxi-module voxi -Recurse
+cd src-tauri
+cargo run                 # la app (en desarrollo, el motor antiguo se busca en ..\LQTAC_VS)
+cargo run -- --mcp        # el servidor MCP por stdio
+cargo test                # 22 pruebas: unitarias, MCP real, Voxi con servidor MCP externo y componentes
 ```
 
-## Publicar una versión
+`test/ui-smoke.sh` abre la app real (Linux, Xvfb), habla con Voxi usando un modelo simulado y guarda capturas.
+
+## Publicar
 
 ```powershell
-# 1. Instalador (necesita Inno Setup 6: winget install JRSoftware.InnoSetup)
-CREAR_INSTALADOR_VS_VOXI.bat                      # → release-output\VS_Voxi_Setup_<versión>.exe
-# 2. Componentes opcionales (solo cuando cambian)
-powershell -File build\build-components.ps1 -Version 1.0.0 -Stt <carpeta data\stt> -Voxi voxi-module
-gh release create components-v1.0.0 --repo felixdroidhuerta/LQTAC_VS_Voxi output\components-1.0.0\*
+build\build-installer.ps1                     # → release-output\VS_Voxi_Setup_<versión>.exe (y la carpeta portable)
+build\prepare-voxi-module.ps1 -FromQbit <carpeta qbit de Cinema Studio>
+build\build-components.ps1 -Version 2.0.0 -Stt <carpeta data\stt> -Voxi voxi-module
+gh release create components-v2.0.0 --repo felixdroidhuerta/LQTAC_VS_Voxi output\components-2.0.0\*
 ```
+
+La acción **Windows** de GitHub (`.github/workflows/windows.yml`) pasa las pruebas y genera el instalador en `windows-latest`.
 
 `developer.md` explica la arquitectura y `FUNCIONAMIENTO.md` recoge lo que hace cada función, cómo se ha validado y sus límites.

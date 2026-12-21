@@ -1,5 +1,23 @@
 # VS Voxi · funcionamiento, validación y límites
 
+## 2.0.0 · 21/12/2026 · Tauri y Rust (rama `tauri`)
+
+### Base nativa
+- Un ejecutable Rust con la interfaz incrustada (WebView2). Sin Electron, Node ni Python: Edge (WebSocket con token Sec-MS-GEC), Azure (REST), Matxa (Gradio HTTP), audio con FFmpeg, STT con los ejecutables de Whisper.cpp y faster-whisper, proyectos, MCP y Voxi en Rust.
+- La interfaz no cambia: `src/tauri-bridge.js` ofrece las mismas APIs que el preload de Electron.
+- Servidor MCP: `VS Voxi.exe --mcp` (registro como `vs-voxi`, sin `ELECTRON_RUN_AS_NODE`).
+- Qwen, MeloTTS, OpenVoice y la clonación usan los scripts y el Python de sus componentes; la velocidad y el tono, que antes aplicaba SoX, los aplica ahora FFmpeg (misma escala: 1 Hz = 10 cents).
+- Los perfiles de clonación pasan a `data/voices` (se siguen leyendo los antiguos).
+- Instalador: EXE, FFmpeg, manual y, si falta, WebView2. Mismos componentes opcionales y desinstalador.
+
+### Voxi
+- Botón de asistente flotante (diseño de `Voxi-boton-animado.html`): abre y cierra el panel, «!» dorado cuando espera permiso y anillo que gira mientras trabaja.
+- Sprites animados de 4 fotogramas con coreografía: cada gesto una vez y pose final; repetición solo en «trabajando» y «hablando»; gesto de salida al cambiar de estado (ver developer.md).
+
+**Validación:** `cargo test` (22 pruebas, todas en verde en Linux) y `test/ui-smoke.sh` con la app real: audio activo reproducible, análisis por Voxi, permiso, conversión autorizada con su tarjeta de audio y botón de asistente con aviso. La coreografía se ha comprobado fotograma a fotograma.
+
+**Límites:** no se ha compilado ni ejecutado en Windows desde aquí (la acción **Windows** de GitHub lo hace). Edge, Azure y Matxa no se han probado contra los servicios reales porque el entorno de desarrollo no tenía acceso a ellos. Si Microsoft cambia la versión exigida, actualiza `CHROMIUM_FULL` en `tts.rs`. Voxi sigue sin probarse con el modelo real.
+
 ## 1.0.0 · 21/12/2026
 
 ### Voxi, asistente con IA local

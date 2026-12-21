@@ -1,0 +1,77 @@
+//! Voxi con un modelo simulado y un servidor MCP externo real (el propio VS Voxi en modo --mcp).
+mod common;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use vs_voxi_lib::engine::Engine;
+use vs_voxi_lib::paths::Layout;
+
+fn call(name: &str, args: Value, id: &str) -> Value { json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": id, "type": "function", "function": { "name": name, "arguments": args.to_string() } }] }) }
+fn say(text: &str) -> Value { json!({ "role": "assistant", "content": text }) }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn voxi_con_permisos_y_mcp_externo() {
+    let dir = tempfile::tempdir().unwrap();
+    let tone = common::tone(dir.path(), "voz.wav", 2);
+    let tone_s = tone.to_string_lossy().to_string();
+    let (handler, requests) = common::scripted(vec![
+        // 1. lectura automática
+        call("voice_analyze_audio", json!({ "path": tone_s }), "a1"), say("Dura 2 segundos."),
+        // 2. escritura: permiso y aprobación
+        call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "wav_16k", "name": "voxi16" }), "a2"), say("Convertido."),
+        // 3. rechazo
+        call("voice_merge_audio", json!({ "input_paths": [tone_s, tone_s] }), "a3"), say("Vale, no lo uno."),
+        // 4. llamada escrita en el texto + herramienta inventada
+        say("<tool_call>{\"name\":\"voice_list_clone_profiles\",\"arguments\":{}}</tool_call>"), call("borrar_todo", json!({}), "a5"), say("No puedo hacer eso."),
+        // 5. servidor MCP externo (escritura: pide permiso)
+        call("externo__voice_split_audio", json!({ "input_path": tone_s, "split_points": [1] }), "a6"), say("Dividido con el servidor externo."),
+    ]);
+    let base = common::serve(handler).await;
+    std::env::set_var("VOXI_LLAMA_URL", &base);
+    let engine = Engine::new(Layout::from_root(dir.path(), true));
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let ev = events.clone();
+    let emit: vs_voxi_lib::voxi::Emit = Arc::new(move |v: Value| ev.lock().unwrap().push(v));
+    let voxi = &engine.voxi;
+    assert_eq!(voxi.status()["installed"], true);
+
+    let r = voxi.send(&engine, &json!({ "text": "¿cuánto dura?", "context": { "audioPath": tone_s } }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "Dura 2 segundos.");
+    let first = requests.lock().unwrap()[0].clone();
+    assert!(first["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("CONTEXTO: audio activo ="));
+    let offered: Vec<String> = first["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
+    assert!(!offered.contains(&"voice_project_delete".to_string()) && !offered.contains(&"voice_save_clone_profile".to_string()));
+    assert!(!first["tools"].to_string().contains("cinema_project"));
+    assert_eq!(first["chat_template_kwargs"]["enable_thinking"], false);
+
+    let r = voxi.send(&engine, &json!({ "text": "conviértelo" }), emit.clone()).await.unwrap();
+    assert!(r["reply"].is_null());
+    assert_eq!(r["pending"]["summary"], "Convertir voz.wav a wav_16k");
+    assert!(voxi.send(&engine, &json!({ "text": "otra" }), emit.clone()).await.unwrap_err().contains("Antes responde"));
+    let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": true }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "Convertido.");
+    let audio_event = events.lock().unwrap().iter().find(|e| e["type"] == "tool-end" && e["name"] == "voice_convert_audio").cloned().unwrap();
+    assert!(audio_event["audio"]["path"].as_str().unwrap().contains("voxi16"));
+
+    let r = voxi.send(&engine, &json!({ "text": "únelos" }), emit.clone()).await.unwrap();
+    let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": false }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "Vale, no lo uno.");
+    assert!(!events.lock().unwrap().iter().any(|e| e["name"] == "voice_merge_audio"));
+
+    let r = voxi.send(&engine, &json!({ "text": "perfiles" }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "No puedo hacer eso.");
+    let last = requests.lock().unwrap().last().unwrap().clone();
+    assert!(last["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool" && m["content"].as_str().unwrap().contains("no existe")));
+
+    let servers = json!({ "mcpServers": { "externo": { "command": env!("CARGO_BIN_EXE_vs-voxi"), "args": ["--mcp"], "env": { "VSVOXI_ROOT": dir.path().to_string_lossy() } } } });
+    assert!(voxi.save_servers("{").await.is_err());
+    assert!(voxi.save_servers(r#"{"mcpServers":{"vs-voxi":{"command":"x"}}}"#).await.is_err());
+    voxi.save_servers(&servers.to_string()).await.unwrap();
+    let r = voxi.send(&engine, &json!({ "text": "divide con el externo" }), emit.clone()).await.unwrap();
+    assert_eq!(r["pending"]["external"], "externo");
+    let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": true }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "Dividido con el servidor externo.");
+    let last = requests.lock().unwrap().last().unwrap().clone();
+    assert!(last["messages"].as_array().unwrap().iter().rev().find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap().contains("parte_02"));
+    voxi.shutdown().await;
+    std::env::remove_var("VOXI_LLAMA_URL");
+}

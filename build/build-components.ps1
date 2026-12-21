@@ -16,7 +16,7 @@ param(
   [string]$Voxi,
   [string]$HfCache = (Join-Path $env:USERPROFILE '.cache\huggingface\hub'),
   [string[]]$Only = @('qwen', 'melo', 'stt', 'voxi'),
-  [string]$MinAppVersion = '1.0.0',
+  [string]$MinAppVersion = '2.0.0',
   [string]$OutputDirectory,
   [long]$PartSize = 1GB
 )
@@ -49,14 +49,19 @@ function Add-HfModels([System.Collections.ArrayList]$list, [string[]]$patterns) 
 $definitions = [ordered]@{}
 $definitions['qwen'] = {
   $l = New-Object System.Collections.ArrayList
+  Add-Entry $l (Join-Path $Engine 'app\qwen_local_generate.py') 'engine/app/qwen_local_generate.py'
   Add-Entry $l (Join-Path $Engine 'runtime\.venv_qwen') 'engine/runtime/.venv_qwen'
   Add-Entry $l (Join-Path $Engine 'tools\python\Python312') 'engine/tools/python/Python312'
+  Add-Entry $l (Join-Path $Engine 'tools\sox') 'engine/tools/sox' -Optional
   Add-HfModels $l @('models--Qwen--Qwen3-TTS*')
   , $l
 }
 $definitions['melo'] = {
   $l = New-Object System.Collections.ArrayList
+  Add-Entry $l (Join-Path $Engine 'app\melo_local_generate.py') 'engine/app/melo_local_generate.py'
+  Add-Entry $l (Join-Path $Engine 'app\openvoice_local_generate.py') 'engine/app/openvoice_local_generate.py'
   Add-Entry $l (Join-Path $Engine 'runtime\.venv_melo') 'engine/runtime/.venv_melo'
+  Add-Entry $l (Join-Path $Engine 'tools\python\Python311') 'engine/tools/python/Python311'
   Add-Entry $l (Join-Path $Engine 'runtime\openvoice') 'engine/runtime/openvoice'
   Add-Entry $l (Join-Path $Engine 'runtime\.nltk_data') 'engine/runtime/.nltk_data' -Optional
   Add-HfModels $l @('models--myshell-ai--*', 'models--*bert*', 'models--dccuchile--*', 'models--kykim--*', 'models--tohoku-nlp--*', 'models--cl-tohoku--*')

@@ -4,11 +4,12 @@
     <meta charset="UTF-8" />
     <title>VS Voxi · Componentes opcionales</title>
     <link rel="stylesheet" href="./styles.css" />
+    <script src="./tauri-bridge.js"></script>
     <style>
       html, body { min-width: 0; height: 100%; }
       body { display: flex; flex-direction: column; padding: 22px 26px; gap: 14px; overflow: auto; }
       .head { display: flex; align-items: center; gap: 14px; }
-      .head img { width: 84px; height: 84px; filter: drop-shadow(0 0 14px var(--glow)); }
+      .setup-sprite { flex: none; width: 96px; height: 96px; background: url(./assets/voxi/procesando.webp) no-repeat 0 0 / 400% 100%; filter: drop-shadow(0 0 14px var(--glow)); }
       .head p { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
       ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
       li { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(13, 10, 25, .6); font-size: 12px; }
@@ -23,13 +24,18 @@
   </head>
   <body>
     <div class="head">
-      <img id="avatar" src="../assets/voxi/procesando.webp" alt="" />
+      <div id="avatar" class="setup-sprite" role="img" aria-label="Voxi"></div>
       <div><h2>Instalando componentes</h2><p>Se descargan de GitHub y se comprueban con SHA-256. Puedes cerrar esta ventana: luego los instalas en Configuración → Componentes.</p></div>
     </div>
     <ul id="items"></ul>
     <div class="foot"><span id="message">Consultando GitHub…</span><button class="secondary-button" id="close">Cancelar</button></div>
     <script>
       (async () => {
+        // Gesto completo una vez y pose final; mientras descarga, un movimiento lento de trabajo.
+        let poseTimer = null;
+        const setPose = name => { clearInterval(poseTimer); let i = 0; avatar.style.backgroundImage = `url(./assets/voxi/${name}.webp)`; poseTimer = setInterval(() => { avatar.style.backgroundPosition = `${Math.min(i, 3) * 100 / 3}% 0`; if (++i > 3) clearInterval(poseTimer); }, 200); };
+        const working = () => { let i = 1; clearInterval(poseTimer); avatar.style.backgroundImage = 'url(./assets/voxi/procesando.webp)'; poseTimer = setInterval(() => { avatar.style.backgroundPosition = `${[1, 2, 3, 2][i++ % 4] * 100 / 3}% 0`; }, 260); };
+        working();
         const ids = (new URLSearchParams(location.search).get('ids') || '').split(',').filter(Boolean);
         const items = document.querySelector('#items'), message = document.querySelector('#message'), button = document.querySelector('#close'), avatar = document.querySelector('#avatar');
         const status = await window.vsComponents.status();
@@ -57,10 +63,10 @@
           const failed = result.results.filter(item => !item.ok);
           for (const item of failed) { const row = rows.get(item.id); if (row) { row.classList.add('fail'); row.querySelector('.state').textContent = item.error; } }
           message.textContent = failed.length ? 'Algunos componentes no se han instalado. Puedes reintentarlo desde la app.' : 'Todo listo.';
-          avatar.src = failed.length ? '../assets/voxi/aviso.webp' : '../assets/voxi/exito.webp';
+          setPose(failed.length ? 'aviso' : 'exito');
         } catch (error) {
           message.textContent = error.message + ' · Podrás instalarlos desde Configuración → Componentes.';
-          avatar.src = '../assets/voxi/error.webp';
+          setPose('error');
         }
         button.textContent = 'Cerrar';
       })();

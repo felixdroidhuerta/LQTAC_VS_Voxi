@@ -300,8 +300,8 @@
       <dialog id="mcp-dialog" class="mcp-dialog">
         <div class="panel-heading"><div><span class="step-badge" style="background:#8b5cf6">MCP</span><h3>Conexión MCP</h3></div><span class="panel-kicker">CODEX · CLAUDE</span></div>
         <p>Permite que Codex, Claude u otro cliente MCP consulte motores y voces, genere narraciones, procese audio y prepare tomas para Cinema Studio. VS Voxi no necesita estar abierto mientras se utiliza el MCP. Voxi ya usa estas herramientas dentro de la app sin configurar nada.</p>
-        <div class="mcp-status"><span>Claude Code <b id="mcp-claude-state">Comprobando…</b></span><span>Codex <b id="mcp-codex-state">Comprobando…</b></span></div>
-        <label>Configuración para<select id="mcp-client"><option value="claude">Claude Code (comando)</option><option value="claudeJson">Claude Desktop / .mcp.json (JSON)</option><option value="codex">Codex (config.toml)</option><option value="json">Otros clientes MCP (JSON)</option></select></label>
+        <div class="mcp-status"><span>Claude Code <b id="mcp-claude-state">Comprobando…</b></span><span>Claude Desktop <b id="mcp-claude-desktop-state">Comprobando…</b></span><span>Codex <b id="mcp-codex-state">Comprobando…</b></span></div>
+        <label>Configuración para<select id="mcp-client"><option value="claude">Claude Code (comando)</option><option value="claudeJson">Claude Desktop (JSON)</option><option value="codex">Codex (config.toml)</option><option value="json">Otros clientes MCP (JSON)</option></select></label>
         <textarea id="mcp-configuration" readonly spellcheck="false"></textarea>
         <p id="mcp-config-path" class="mcp-path"></p>
         <p id="mcp-message" class="mcp-message" role="status"></p>

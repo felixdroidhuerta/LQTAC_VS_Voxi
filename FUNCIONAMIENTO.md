@@ -8,7 +8,9 @@
 - Servidor MCP: `VS Voxi.exe --mcp` (registro como `vs-voxi`, sin `ELECTRON_RUN_AS_NODE`).
 - Qwen, MeloTTS, OpenVoice y la clonación usan los scripts y el Python de sus componentes; la velocidad y el tono, que antes aplicaba SoX, los aplica ahora FFmpeg (misma escala: 1 Hz = 10 cents).
 - Los perfiles de clonación pasan a `data/voices` (se siguen leyendo los antiguos).
-- Instalador: EXE, FFmpeg, manual y, si falta, WebView2. Mismos componentes opcionales y desinstalador.
+- Instalador propio al estilo de Writers, con Voxi como guía (sustituye a Inno Setup): bienvenida, carpeta y accesos, componentes opcionales (comprueba en GitHub cuáles están publicados), conexión MCP con Claude Code, Claude Desktop y Codex, instalación y listo. Actualiza encima de la instalación anterior y la desinstalación quita el MCP y pregunta por los datos.
+- WebView2 obligatorio: el instalador y VS Voxi lo comprueban antes de abrir ninguna ventana y, si falta, lo instalan con el instalador oficial de Microsoft; si no se instala, no continúan.
+- Corregido: el instalador compilado en GitHub llevaba el acceso directo de Chocolatey en lugar de `ffmpeg.exe` (8 MB en total). Ahora lleva el programa real y el script falla si recibe un acceso directo.
 
 ### Voxi
 - Botón de asistente flotante (diseño de `Voxi-boton-animado.html`): abre y cierra el panel, «!» dorado cuando espera permiso y anillo que gira mientras trabaja.
@@ -42,7 +44,7 @@
 
 **Validación:** `test/components.test.cjs` (instalación y desinstalación reales, parte alterada, paquete incompleto, versión mínima, rutas maliciosas y origen no permitido).
 
-**Límites:** el instalador y los scripts PowerShell no se han compilado ni ejecutado en Windows en esta versión. Requisitos: Windows 10 1809 o superior (usa `tar.exe` del sistema) e Inno Setup 6.3+ para compilar.
+**Límites:** el instalador y los scripts PowerShell no se han compilado ni ejecutado en Windows en esta versión. Requisitos: Windows 10 1809 o superior (usa `tar.exe` del sistema).
 
 ### Construcción y rendimiento
 - `build/build-app.cjs` es incremental y no borra perfiles, muestras ni componentes de un portable ya usado. Prueba con el motor de LQTAC_VS: primera construcción 0,7 s y recompilación sin cambios 0,05 s (Linux; en Windows influye el antivirus).

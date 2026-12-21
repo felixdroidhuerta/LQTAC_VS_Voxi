@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Instalar VS Voxi",
+  "mainBinaryName": "instalar-vs-voxi",
+  "version": "2.0.0",
+  "identifier": "com.lqtac.vsvoxi.setup",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https://api.github.com" }
+  },
+  "bundle": { "active": false, "icon": ["../../src-tauri/icons/icon.png", "../../src-tauri/icons/icon.ico"] }
+}

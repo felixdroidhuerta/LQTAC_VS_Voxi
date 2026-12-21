@@ -18,7 +18,8 @@
 | `src-tauri/src/mcp_server.rs`, `mcp_client.rs`, `mcp_clients.rs` | Servidor stdio, cliente para servidores externos y registro en Claude Code/Codex. |
 | `src-tauri/src/voxi.rs` | llama-server, bucle de herramientas, permisos, ajustes y servidores externos. |
 | `src-tauri/src/components.rs` | Componentes opcionales desde Releases (SHA-256 por parte y total, ZIP sin rutas peligrosas, sustitución con vuelta atrás). |
-| `installer/VS_Voxi.iss` | Inno Setup por usuario: EXE, FFmpeg, manual y WebView2 si falta. |
+| `src-tauri/src/webview2.rs` | Comprueba WebView2 antes de abrir ventanas y, si falta, obliga a instalarlo (lo usa también el instalador). |
+| `installer/` | Instalador propio (Tauri): `src-tauri/src/setup.rs` copia el programa, registra Windows, accesos y MCP, descarga componentes con `VS Voxi.exe --components-cli=…` y desinstala; `ui/` es la ventana con Voxi. Recorrido automático: `installer/test/smoke.sh`. |
 | `build/` | `build-installer.ps1`, `build-components.ps1` y `prepare-voxi-module.ps1`. |
 
 ## Disposición instalada

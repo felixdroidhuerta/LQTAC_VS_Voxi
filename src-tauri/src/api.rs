@@ -134,7 +134,7 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
             let _ = std::fs::write(dir.join("codex-config.toml"), cfg["codex"].as_str().unwrap_or(""));
             let _ = std::fs::write(dir.join("claude-code.txt"), format!("{}\n", cfg["claudeCommand"].as_str().unwrap_or("")));
             cfg["saved"] = saved;
-            cfg["files"] = json!({ "claude": p(&mcp_clients::claude_file()), "codex": p(&mcp_clients::codex_file()) });
+            cfg["files"] = json!({ "claude": p(&mcp_clients::claude_file()), "claudeDesktop": p(&mcp_clients::claude_desktop_file()), "codex": p(&mcp_clients::codex_file()) });
             cfg["status"] = mcp_clients::status(&exe);
             Ok(cfg)
         }

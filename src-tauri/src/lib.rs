@@ -13,6 +13,7 @@ pub mod tools;
 pub mod tts;
 pub mod util;
 pub mod voxi;
+pub mod webview2;
 
 use engine::Engine;
 use serde_json::Value;
@@ -48,6 +49,48 @@ async fn app_ready(app: tauri::AppHandle) {
     show_main(&app);
 }
 
+/// Una línea JSON por evento en la salida estándar: la lee el instalador.
+fn emit_line(value: &Value) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{value}");
+    let _ = out.flush();
+}
+
+/// `--mcp-register=claude,claude-desktop,codex` y `--mcp-unregister=…`.
+fn cli_mcp(targets: &str, register: bool) {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let mut failed = false;
+    for target in targets.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        let result = if register { mcp_clients::install(target, &exe) } else { mcp_clients::remove(target) };
+        failed |= result.is_err();
+        emit_line(&match result {
+            Ok(file) => serde_json::json!({ "target": target, "ok": true, "file": file }),
+            Err(error) => serde_json::json!({ "target": target, "ok": false, "error": error }),
+        });
+    }
+    std::process::exit(if failed { 1 } else { 0 });
+}
+
+/// `--components-cli=qwen,stt`: descarga componentes sin ventana, con el avance en JSON.
+fn cli_components(ids: &str) {
+    let ids: Vec<String> = ids.split(',').map(str::trim).filter(|i| !i.is_empty()).map(str::to_string).collect();
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
+    let code = runtime.block_on(async {
+        let engine = Engine::new(paths::Layout::resolve());
+        let progress: components::Progress = std::sync::Arc::new(|event: Value| emit_line(&event));
+        match engine.components.install(ids, progress, &|_| {}).await {
+            Ok(result) => {
+                let ok = result["results"].as_array().map(|r| r.iter().all(|i| i["ok"] == true)).unwrap_or(false);
+                emit_line(&serde_json::json!({ "phase": "result", "results": result["results"] }));
+                if ok { 0 } else { 1 }
+            }
+            Err(error) => { emit_line(&serde_json::json!({ "phase": "fatal", "error": error })); 1 }
+        }
+    });
+    std::process::exit(code);
+}
+
 pub fn run_mcp() {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
     runtime.block_on(async { mcp_server::run(Engine::new(paths::Layout::resolve())).await });
@@ -59,8 +102,23 @@ pub fn run() {
     if args.iter().any(|a| a == "--mcp") {
         return run_mcp();
     }
+    // Órdenes sin ventana para el instalador: registrar el MCP y descargar componentes.
+    if let Some(targets) = args.iter().find_map(|a| a.strip_prefix("--mcp-register=")) {
+        return cli_mcp(targets, true);
+    }
+    if let Some(targets) = args.iter().find_map(|a| a.strip_prefix("--mcp-unregister=")) {
+        return cli_mcp(targets, false);
+    }
+    if let Some(ids) = args.iter().find_map(|a| a.strip_prefix("--components-cli=")) {
+        return cli_components(ids);
+    }
+    let layout = paths::Layout::resolve();
+    let bootstrapper = layout.install_root.join("tools").join("webview2").join("MicrosoftEdgeWebview2Setup.exe");
+    if !webview2::ensure("VS Voxi", "VS Voxi", webview2::Bootstrapper::File(&bootstrapper)) {
+        std::process::exit(1);
+    }
     let setup_ids = args.iter().find_map(|a| a.strip_prefix("--install-components=").map(str::to_string));
-    let engine = Engine::new(paths::Layout::resolve());
+    let engine = Engine::new(layout);
     let mut builder = tauri::Builder::default();
     if setup_ids.is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {

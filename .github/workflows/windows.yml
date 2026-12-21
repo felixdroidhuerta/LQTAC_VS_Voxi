@@ -12,16 +12,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
+        with:
+          workspaces: |
+            src-tauri
+            installer/src-tauri
       - name: FFmpeg para las pruebas
         run: choco install ffmpeg -y --no-progress
       - name: Pruebas
         working-directory: src-tauri
         run: cargo test
-      - name: Inno Setup
-        run: choco install innosetup -y --no-progress
       - name: Instalador
         shell: pwsh
+        # El script cambia el acceso directo de Chocolatey por el ffmpeg.exe real.
         run: ./build/build-installer.ps1 -Ffmpeg (Get-Command ffmpeg).Source
       - uses: actions/upload-artifact@v4
         with:

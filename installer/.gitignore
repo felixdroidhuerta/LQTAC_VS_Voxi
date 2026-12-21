@@ -1,0 +1,4 @@
+/src-tauri/target/
+/src-tauri/payload/
+/src-tauri/gen/
+/ui/assets/

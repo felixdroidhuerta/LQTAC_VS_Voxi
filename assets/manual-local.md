@@ -4,10 +4,13 @@ VS Voxi es la edición de Voice Studio con Voxi, un asistente local que habla co
 
 ## Instalación
 
-- Ejecuta VS_Voxi_Setup_2.0.0.exe. No necesita administrador: se instala en tu usuario (por defecto en AppData\Local\Programs\VS Voxi).
-- Elige un tipo de instalación: Base (lo más ligero), Recomendada (base + IA de Voxi), Completa o Personalizada.
-- Los componentes pesados no van dentro del instalador: al terminar, VS Voxi los descarga de GitHub y comprueba cada parte con SHA-256. Si no hay conexión, la instalación termina igual y los instalas después.
-- Para desinstalar usa "Desinstalar VS Voxi" en el menú Inicio o en Configuración de Windows. Te pregunta si quieres conservar tus proyectos, audios y perfiles de voz.
+- Ejecuta VS_Voxi_Setup_2.0.0.exe. Voxi te guía paso a paso. No necesita administrador: se instala en tu usuario (por defecto en AppData\Local\Programs\VS Voxi).
+- Si el equipo no tiene Microsoft Edge WebView2, el instalador lo instala primero (con conexión a internet). Sin WebView2 no se puede continuar, porque VS Voxi lo necesita para mostrar sus ventanas. VS Voxi también lo comprueba cada vez que se abre.
+- Pasos: Bienvenida, Carpeta y accesos directos, Componentes opcionales, Conexión con Claude y Codex, Instalación y Listo.
+- Los componentes pesados no van dentro del instalador: VS Voxi los descarga de GitHub y comprueba cada parte con SHA-256. Si aún no están publicados o no hay conexión, la instalación termina igual y los instalas después.
+- Conexión con Claude y Codex: registra VS Voxi como servidor MCP en Claude Code, Claude Desktop y Codex (los que elijas; vienen marcados los que hay en el equipo). Antes guarda una copia .bak-vsvoxi de cada configuración.
+- Si ya tienes VS Voxi instalado, el instalador lo actualiza en la misma carpeta, también si venía del instalador anterior.
+- Para desinstalar usa Configuración de Windows › Aplicaciones › VS Voxi. Quita la conexión MCP de Claude y Codex, y te pregunta si quieres borrar también tus proyectos, voces y audios (por defecto se conservan).
 
 ## Componentes opcionales
 

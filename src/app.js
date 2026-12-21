@@ -232,10 +232,11 @@ const mcpClient = $('#mcp-client');
 const mcpText = $('#mcp-configuration');
 const mcpMessage = $('#mcp-message');
 const mcpInstall = $('#mcp-install');
+const MCP_NAMES = { claude: 'Claude Code', 'claude-desktop': 'Claude Desktop', codex: 'Codex' };
 let mcpConfig = null;
 const mcpStates = { ok: ['Registrado', 'ok'], different: ['Registrado con otras rutas', 'warn'], missing: ['No registrado', 'off'], 'no-client': ['No encontrado en este equipo', 'off'] };
 function showMcpStatus() {
-  for (const [key, selector] of [['claude', '#mcp-claude-state'], ['codex', '#mcp-codex-state']]) {
+  for (const [key, selector] of [['claude', '#mcp-claude-state'], ['claudeDesktop', '#mcp-claude-desktop-state'], ['codex', '#mcp-codex-state']]) {
     const element = $(selector), [label, className] = mcpStates[mcpConfig?.status?.[key]] || mcpStates.missing;
     element.textContent = label; element.className = className;
   }
@@ -245,11 +246,11 @@ function showMcpConfiguration() {
   const value = mcpClient.value;
   mcpText.value = value === 'claude' ? `${mcpConfig.claudeCommand}\n\n# Después, en Claude Code: /mcp para comprobar la conexión.` : value === 'claudeJson' ? JSON.stringify(mcpConfig.claudeJson, null, 2) : value === 'codex' ? mcpConfig.codex : JSON.stringify(mcpConfig.configuration, null, 2);
   $('#mcp-config-path').textContent = `Guardado también en ${value === 'codex' ? mcpConfig.saved.codex : value === 'claude' ? mcpConfig.saved.claude : mcpConfig.saved.json}`;
-  const target = value === 'claude' ? 'claude' : value === 'codex' ? 'codex' : null;
+  const target = value === 'claude' ? 'claude' : value === 'claudeJson' ? 'claude-desktop' : value === 'codex' ? 'codex' : null;
   mcpInstall.hidden = !target;
   if (target) {
-    const state = mcpConfig.status[target]; mcpInstall.dataset.target = target;
-    mcpInstall.textContent = `${state === 'ok' ? 'Volver a registrar en ' : state === 'different' ? 'Actualizar en ' : 'Registrar en '}${target === 'claude' ? 'Claude Code' : 'Codex'}`;
+    const state = mcpConfig.status[target === 'claude-desktop' ? 'claudeDesktop' : target]; mcpInstall.dataset.target = target;
+    mcpInstall.textContent = `${state === 'ok' ? 'Volver a registrar en ' : state === 'different' ? 'Actualizar en ' : 'Registrar en '}${MCP_NAMES[target]}`;
   }
 }
 async function openMcpConfiguration() {
@@ -260,7 +261,7 @@ async function openMcpConfiguration() {
 $('#settings-mcp-open').addEventListener('click', openMcpConfiguration);
 mcpClient.addEventListener('change', () => { mcpMessage.textContent = ''; showMcpConfiguration(); });
 mcpInstall.addEventListener('click', async () => {
-  const target = mcpInstall.dataset.target, name = target === 'claude' ? 'Claude Code' : 'Codex'; mcpInstall.disabled = true;
+  const target = mcpInstall.dataset.target, name = MCP_NAMES[target]; mcpInstall.disabled = true;
   try { const result = await window.voiceStudio.installMcp(target); mcpConfig.status = result.status; showMcpStatus(); showMcpConfiguration(); mcpMessage.textContent = `Registrado en ${result.file}. Se ha conservado una copia .bak-vsvoxi. Abre una sesión nueva de ${name}.`; }
   catch (error) { mcpMessage.textContent = `No se pudo registrar: ${error.message}`; }
   finally { mcpInstall.disabled = false; }

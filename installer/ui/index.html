@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>VS Voxi</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="frame">
+      <header class="bar" data-tauri-drag-region>
+        <img class="mark" src="./assets/logo.svg" alt="" data-tauri-drag-region />
+        <span class="brand" data-tauri-drag-region>VS <b>Voxi</b></span>
+        <span class="bar-title" id="bar-title" data-tauri-drag-region>Instalación</span>
+        <button class="win" id="minimize" aria-label="Minimizar" title="Minimizar"><svg viewBox="0 0 12 12"><path d="M2 6h8" /></svg></button>
+        <button class="win close" id="close" aria-label="Cerrar" title="Cerrar"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+      </header>
+      <main class="body">
+        <aside class="stage">
+          <div class="bubble" id="say" role="status" aria-live="polite"></div>
+          <div class="voxi" id="voxi" role="img" aria-label="Voxi"></div>
+          <ol class="steps" id="steps" aria-label="Pasos"></ol>
+        </aside>
+        <section class="panel" id="view" tabindex="-1"></section>
+      </main>
+    </div>
+    <script src="./voxi.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

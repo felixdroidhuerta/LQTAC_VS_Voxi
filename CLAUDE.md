@@ -33,12 +33,12 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 ## Pendiente
 1. Que el usuario pruebe en Windows el instalador, los componentes (Qwen y Voxi), una voz Qwen y una clonación ("OpenVINO · CPU"), y la conversación con Voxi usando el modelo real. Voxi solo se ha probado con un servidor simulado.
 2. Componentes `melo` (MeloTTS y OpenVoice V2, que siguen con PyTorch) y `stt`. Están sin publicar. Valorar pasar MeloTTS/OpenVoice a OpenVINO siguiendo el notebook oficial de OpenVoice. Una Release nueva `components-v2.0.1` debe incluir **todos** los componentes, porque la app solo mira la más reciente.
-3. Edge, Azure y Matxa no se han probado contra los servicios reales.
+3. Probar Azure con una clave válida en el PC del usuario. Edge y Matxa ya se han probado contra los servicios reales desde Linux; falta repetirlos en Windows.
 4. Cuando el usuario dé por buena la 2.0, llevar `tauri` a `main`.
 
 ## Comprobar
 ```bash
-cd src-tauri && cargo test            # 19 + 3 + 1 + 1 pruebas
+cd src-tauri && cargo test            # 20 + 3 + 1 + 1 pruebas
 test/ui-smoke.sh /tmp/shots           # interfaz real (Linux, xvfb)
 cd installer/src-tauri && cargo test  # necesita payload/ (ver build/build-installer.ps1)
 installer/test/smoke.sh /tmp/inst     # recorrido del instalador (Linux)

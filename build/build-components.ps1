@@ -51,6 +51,9 @@ $definitions['qwen'] = {
   $l = New-Object System.Collections.ArrayList
   Add-Entry $l (Join-Path $Engine 'app\qwen_local_generate.py') 'engine/app/qwen_local_generate.py'
   Add-Entry $l (Join-Path $Engine 'runtime\.venv_qwen') 'engine/runtime/.venv_qwen'
+  # Qwen3 Base exportado a OpenVINO: la clonación va en CPU con OpenVINO, no con PyTorch
+  # (lo exporta installers\install.ps1 de LQTAC_VS, rama feature/qwen-openvino).
+  Add-Entry $l (Join-Path $Engine 'runtime\models\qwen3-base-openvino') 'engine/runtime/models/qwen3-base-openvino'
   Add-Entry $l (Join-Path $Engine 'tools\python\Python312') 'engine/tools/python/Python312'
   Add-Entry $l (Join-Path $Engine 'tools\sox') 'engine/tools/sox' -Optional
   Add-HfModels $l @('models--Qwen--Qwen3-TTS*')

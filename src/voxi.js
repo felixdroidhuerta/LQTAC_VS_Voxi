@@ -101,6 +101,8 @@
     row.className = 'tool ' + (data.ok ? 'ok' : 'fail');
     row.textContent = data.ok ? data.title : `${data.title}: ${data.error}`;
     if (data.audio) audioCard(data.audio, data.title);
+    // Las voces que genera Voxi también aparecen en el panel «Última locución».
+    if (data.ok && data.generation && window.showGenerationReport) window.showGenerationReport({ state: 'success', engine: data.generation.engine, voice: data.generation.voice, backend: data.generation.backend, seconds: data.generation.elapsed_seconds });
     setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado', { settle: data.ok ? 1600 : 0 });
     scroll();
   }

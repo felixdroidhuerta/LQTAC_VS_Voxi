@@ -16,12 +16,20 @@ VS Voxi es la edición de Voice Studio con Voxi, un asistente local que habla co
 
 Configuración → Componentes opcionales muestra cada componente con su estado y su tamaño, y permite instalarlo, actualizarlo o desinstalarlo en cualquier momento:
 
-- Qwen3 TTS y clonación de voz (motor Qwen y Clonador con Qwen3 Base).
+- Qwen3 TTS y clonación de voz (motor Qwen y Clonador con Qwen3 Base, que se ejecuta con OpenVINO en CPU).
 - MeloTTS y OpenVoice V2.
 - Transcripción local (Whisper.cpp y faster-whisper con el modelo small).
 - IA de Voxi (llama.cpp y un modelo Qwen3 pequeño, sin conexión).
 
 Desinstalar un componente borra solo sus archivos: tus proyectos, audios y perfiles se conservan.
+
+## Clonación con OpenVINO y «Última locución»
+
+- El Clonador con Qwen3 Base se ejecuta siempre con **OpenVINO en CPU**, no con PyTorch: no necesita tarjeta gráfica.
+- Para crear un perfil, usa un WAV de **3 a 12 segundos** y escribe la transcripción exacta de ese fragmento. Al guardarlo, VS Voxi prepara una copia de la muestra en mono a 24 kHz para Qwen3 Base. Si la muestra es más larga, el perfil se guarda solo para OpenVoice V2 y te lo avisa.
+- Los perfiles creados antes de este cambio siguen funcionando si su muestra dura de 3 a 12 segundos; si no, vuelve a guardarlos con un fragmento más corto.
+- OpenVoice V2 sigue disponible en el Clonador y se ejecuta con PyTorch.
+- El panel **Última locución** del menú lateral muestra el resultado de la última generación de voz, también las que hace Voxi: estado, motor, voz (o perfil clonado), ejecución (por ejemplo «OpenVINO · CPU», «PyTorch · CPU» o «En línea · Microsoft Edge») y el tiempo que ha tardado. Mientras genera, el tiempo avanza segundo a segundo.
 
 ## Voxi, el asistente
 

@@ -12,6 +12,12 @@
 - WebView2 obligatorio: el instalador y VS Voxi lo comprueban antes de abrir ninguna ventana y, si falta, lo instalan con el instalador oficial de Microsoft; si no se instala, no continúan.
 - Corregido: el instalador compilado en GitHub llevaba el acceso directo de Chocolatey en lugar de `ffmpeg.exe` (8 MB en total). Ahora lleva el programa real y el script falla si recibe un acceso directo.
 
+### Clonación con OpenVINO y panel «Última locución»
+- Qwen3 Base clona siempre con OpenVINO en CPU (`--backend openvino-cpu`, modelo en `engine/runtime/models/qwen3-base-openvino`), según `docs/QWEN_OPENVINO_Y_PANEL.md` de LQTAC_VS_Electron. El script y la exportación del modelo vienen de LQTAC_VS, rama `feature/qwen-openvino`; el componente Qwen incluye ya la carpeta del modelo.
+- Al guardar un perfil se prepara `samples/<perfil>_Qwen_OpenVINO_12s.wav` (mono, 24 kHz, PCM 16) y se valida la duración (3–12,5 s). Se rechaza con un mensaje claro la clonación con muestras fuera de ese rango.
+- Cada generación devuelve `engine_label`, `voice`, `backend` (de la línea `LQTAC_BACKEND=` de los scripts locales; en los servicios en línea, el servicio) y `elapsed_seconds`. El panel «Última locución» los muestra para la generación normal, el Clonador y las voces que genera Voxi.
+- Qwen CustomVoice (voces predefinidas) y OpenVoice V2 siguen con PyTorch, como indica la guía.
+
 ### Voxi
 - Botón de asistente flotante (diseño de `Voxi-boton-animado.html`): abre y cierra el panel, «!» dorado cuando espera permiso y anillo que gira mientras trabaja.
 - Sprites animados de 4 fotogramas con coreografía: cada gesto una vez y pose final; repetición solo en «trabajando» y «hablando»; gesto de salida al cambiar de estado (ver developer.md).

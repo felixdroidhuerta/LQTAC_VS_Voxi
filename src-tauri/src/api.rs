@@ -60,7 +60,7 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
         "voice:generate" => tts::generate(layout, &engine.http, &payload).await,
         "voice:generateEdge" => tts::edge_generate(layout, &payload).await,
         "clone:listProfiles" => Ok(json!(tts::list_profiles(layout))),
-        "clone:saveProfile" => tts::save_profile(layout, &payload),
+        "clone:saveProfile" => tts::save_profile(layout, &payload).await,
         "clone:generate" => tts::clone_generate(layout, &payload).await,
         "stt:status" => Ok(stt::status(layout)),
         "stt:transcribe" => stt::transcribe(layout, &payload).await,

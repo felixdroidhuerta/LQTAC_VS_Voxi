@@ -314,7 +314,7 @@ impl Voxi {
                 match result {
                     Ok(value) => {
                         let audio = if tool.read_only { None } else { Self::audio_of(&value) };
-                        emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": true, "audio": audio.map(|p| json!({ "path": p })) }));
+                        emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": true, "audio": audio.map(|p| json!({ "path": p })), "generation": value.get("generation").cloned().unwrap_or(Value::Null) }));
                         Self::summarize(&tool.name, &value)
                     }
                     Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": false, "error": e })); format!("Error: {e}") }

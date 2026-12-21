@@ -234,14 +234,34 @@ fn local_env(layout: &Layout) -> Vec<(String, String)> {
     }
     env
 }
-async fn run_local(layout: &Layout, python: &Path, args: Vec<String>, label: &str) -> R<()> {
+async fn run_local(layout: &Layout, python: &Path, args: Vec<String>, label: &str) -> R<String> {
     let out = run(python, &args, Some(&layout.engine_root), &local_env(layout), 1800).await?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     if out.status != 0 {
-        let detail = if out.stderr.trim().is_empty() { String::from_utf8_lossy(&out.stdout).to_string() } else { out.stderr };
-        let detail = if detail.trim().is_empty() { format!("{label} falló sin detalle.") } else { detail };
+        let detail = if out.stderr.trim().is_empty() { stdout } else { out.stderr };
+        let detail = if detail.trim().is_empty() { format!("{label} falló sin detalle.") } else { python_error(&detail) };
         return err(tail(&detail, 4000));
     }
-    Ok(())
+    Ok(stdout)
+}
+
+/// De un error de Python se muestra la última línea útil (el mensaje), no toda la traza.
+fn python_error(detail: &str) -> String {
+    let last = detail.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    match last.split_once(": ") {
+        Some((kind, message)) if kind.ends_with("Error") || kind.ends_with("Exception") => message.to_string(),
+        _ => detail.to_string(),
+    }
+}
+
+/// Los scripts locales indican en qué se han ejecutado con una línea `LQTAC_BACKEND=…`.
+pub fn backend_line(stdout: &str) -> Option<String> {
+    stdout.lines().rev().find_map(|l| l.trim().strip_prefix("LQTAC_BACKEND=").map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
+}
+
+/// Modelo Qwen3 Base exportado a OpenVINO (lo prepara el componente Qwen).
+pub fn qwen_openvino_model(layout: &Layout) -> PathBuf {
+    std::env::var_os("LQTAC_QWEN_OV_MODEL").map(PathBuf::from).unwrap_or_else(|| layout.engine_root.join("runtime").join("models").join("qwen3-base-openvino"))
 }
 fn need(layout: &Layout, venv: &str, script: &str, component: &str) -> R<(PathBuf, PathBuf)> {
     let python = layout.venv_python(venv);
@@ -271,21 +291,49 @@ pub async fn local_generate(layout: &Layout, engine: &str, msg: &Value) -> R<Val
         _ => return err("Motor de voz no válido."),
     };
     let _ = script;
-    run_local(layout, &python, args, engine).await?;
+    let stdout = run_local(layout, &python, args, engine).await?;
     if file_size(&output) == 0 { return err(format!("{engine} terminó sin generar audio.")); }
     let output = audio::adjust(layout, output, msg, &format!("{engine}_adjusted")).await?;
-    Ok(json!({ "path": path_str(&output), "voice": s(msg, "voice").unwrap_or_default(), "engine": engine, "bytes": file_size(&output) }))
+    let voice = s(msg, "voice").unwrap_or_else(|| if engine == "qwen" { "serena".into() } else { "ES".into() });
+    Ok(json!({ "path": path_str(&output), "voice": voice, "engine": engine, "bytes": file_size(&output), "backend": backend_line(&stdout).unwrap_or_else(|| "PyTorch".into()) }))
+}
+
+/// Nombre del motor y dónde se ejecuta, para el panel «Última locución».
+pub fn engine_info(engine: &str) -> (&'static str, &'static str) {
+    match engine {
+        "edge" => ("Edge TTS", "En línea · Microsoft Edge"),
+        "azure" => ("Azure Speech", "En línea · Azure"),
+        "matxa" => ("Matxa", "En línea · Gradio"),
+        "qwen" => ("Qwen3 TTS", "PyTorch"),
+        "melo" => ("MeloTTS", "PyTorch"),
+        "qwen3_base" => ("Qwen3 Base", "OpenVINO · CPU"),
+        "openvoice" => ("OpenVoice V2", "PyTorch"),
+        _ => ("Desconocido", "—"),
+    }
+}
+
+/// Completa el resultado con el motor, la voz, dónde se ejecutó y el tiempo que ha tardado.
+fn report(mut result: Value, engine: &str, voice: Option<String>, started: std::time::Instant) -> Value {
+    let (label, backend) = engine_info(engine);
+    result["engine_label"] = json!(label);
+    if result["backend"].as_str().unwrap_or("").is_empty() { result["backend"] = json!(backend); }
+    if result["voice"].as_str().unwrap_or("").is_empty() { result["voice"] = json!(voice.unwrap_or_default()); }
+    result["elapsed_seconds"] = json!((started.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+    result
 }
 
 pub async fn generate(layout: &Layout, http: &reqwest::Client, msg: &Value) -> R<Value> {
-    match s(msg, "engine").unwrap_or_else(|| "edge".into()).to_lowercase().as_str() {
+    let started = std::time::Instant::now();
+    let engine = s(msg, "engine").unwrap_or_else(|| "edge".into()).to_lowercase();
+    let result = match engine.as_str() {
         "edge" => edge_generate(layout, msg).await,
         "azure" => azure_generate(layout, http, msg).await,
         "matxa" => matxa_generate(layout, http, msg).await,
         "qwen" => local_generate(layout, "qwen", msg).await,
         "melo" => local_generate(layout, "melo", msg).await,
         _ => err("Motor de voz no válido."),
-    }
+    }?;
+    Ok(report(result, &engine, s(msg, "voice"), started))
 }
 
 // ================= Perfiles de clonación =================
@@ -314,7 +362,20 @@ pub fn list_profiles(layout: &Layout) -> Vec<Value> {
     list.sort_by_key(|v| v["name"].as_str().unwrap_or("").to_lowercase());
     list
 }
-pub fn save_profile(layout: &Layout, msg: &Value) -> R<Value> {
+/// Copia de la muestra para Qwen3 Base con OpenVINO: mono, 24 kHz, PCM de 16 bits y de 3 a 12,5 s.
+async fn qwen_reference(layout: &Layout, sample: &Path, name: &str) -> R<PathBuf> {
+    let seconds = audio::duration(layout, sample).await;
+    if !(3.0..=12.5).contains(&seconds) {
+        return err(format!("Para clonar con Qwen3 Base (OpenVINO) usa un WAV de 3 a 12 segundos con la transcripción exacta de ese fragmento (este dura {seconds:.1} s)."));
+    }
+    let target = layout.voices.join("samples").join(format!("{}_Qwen_OpenVINO_12s.wav", safe_name(name, "voz")));
+    let temporary = target.with_extension("tmp.wav");
+    audio::ffmpeg_run(layout, vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(), "-i".into(), path_str(sample), "-ac".into(), "1".into(), "-ar".into(), "24000".into(), "-c:a".into(), "pcm_s16le".into(), path_str(&temporary)], 120, "preparar la muestra para OpenVINO").await?;
+    std::fs::rename(&temporary, &target).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
+pub async fn save_profile(layout: &Layout, msg: &Value) -> R<Value> {
     let name = s(msg, "name").ok_or("Falta el nombre del perfil.")?;
     let sample = crate::util::existing_file(s(msg, "sample_path").as_deref())?;
     if !sample.extension().map(|e| e.eq_ignore_ascii_case("wav")).unwrap_or(false) { return err("La muestra de clonación debe ser un archivo WAV."); }
@@ -325,13 +386,25 @@ pub fn save_profile(layout: &Layout, msg: &Value) -> R<Value> {
     let target = samples.join(format!("{}.wav", safe_name(&name, "voz")));
     if target != sample { std::fs::copy(&sample, &target).map_err(|e| e.to_string())?; }
     let relative = format!("samples/{}", target.file_name().unwrap().to_string_lossy());
+    let mut entry = json!({ "sample": relative, "reference_audio": relative, "language": language, "ref_text": reference, "reference_text": reference, "updated_at": crate::util::timestamp() });
+    // Qwen3 Base clona con OpenVINO en CPU y necesita su propia copia de la muestra. Si la muestra no
+    // sirve (por ejemplo, es larga), el perfil se guarda igual para OpenVoice y se avisa.
+    let warning = match qwen_reference(layout, &target, &name).await {
+        Ok(qwen) => {
+            let qwen = format!("samples/{}", qwen.file_name().unwrap().to_string_lossy());
+            entry["engines"] = json!({ "qwen3_base": { "enabled": true, "model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "sample": qwen, "ref_audio": qwen, "ref_text": reference, "backend": "openvino-cpu" } });
+            None
+        }
+        Err(e) => Some(e),
+    };
     let mut profiles = read_profiles(layout);
-    profiles.insert(name.clone(), json!({ "sample": relative, "reference_audio": relative, "language": language, "ref_text": reference, "reference_text": reference, "updated_at": crate::util::timestamp() }));
+    profiles.insert(name.clone(), entry);
     std::fs::write(profiles_file(layout), serde_json::to_string_pretty(&Value::Object(profiles)).unwrap()).map_err(|e| e.to_string())?;
-    Ok(json!({ "name": name, "sample": path_str(&target), "language": language, "reference_text": reference }))
+    Ok(json!({ "name": name, "sample": path_str(&target), "language": language, "reference_text": reference, "qwen_openvino": warning.is_none(), "warning": warning }))
 }
 
 pub async fn clone_generate(layout: &Layout, msg: &Value) -> R<Value> {
+    let started = std::time::Instant::now();
     let profile_name = s(msg, "profile").ok_or("Selecciona un perfil de voz clonada.")?;
     let text = s(msg, "text").ok_or("Escribe el texto que quieres generar con la voz clonada.")?;
     let profiles = read_profiles(layout);
@@ -343,20 +416,34 @@ pub async fn clone_generate(layout: &Layout, msg: &Value) -> R<Value> {
     let language = profile.get("language").and_then(Value::as_str).unwrap_or("es").to_lowercase();
     let engine = s(msg, "engine").unwrap_or_else(|| "qwen".into()).to_lowercase();
     let temp = output_file(&layout.outputs, "clone_source", ".wav");
-    if engine == "openvoice" || engine == "openvoice_v2" {
+    let (engine_id, stdout) = if engine == "openvoice" || engine == "openvoice_v2" {
         let (python, script) = need(layout, ".venv_melo", "openvoice_local_generate.py", "MeloTTS y OpenVoice V2")?;
         let speed = (1.0 + audio::parse_percent(msg, "rate") / 100.0).clamp(0.5, 2.0);
-        run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), language, "--ref-audio".into(), path_str(&sample), "--checkpoints".into(), path_str(&layout.engine_root.join("runtime").join("openvoice").join("checkpoints_v2")), "--speed".into(), format!("{speed}")], "OpenVoice").await?;
+        ("openvoice", run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), language, "--ref-audio".into(), path_str(&sample), "--checkpoints".into(), path_str(&layout.engine_root.join("runtime").join("openvoice").join("checkpoints_v2")), "--speed".into(), format!("{speed}")], "OpenVoice").await?)
     } else {
+        // Qwen3 Base clona siempre con OpenVINO en CPU, nunca con PyTorch.
         let (python, script) = need(layout, ".venv_qwen", "qwen_local_generate.py", "Qwen3 TTS y clonación")?;
+        let model = qwen_openvino_model(layout);
+        if !model.join("openvino_talker_model.xml").is_file() {
+            return err("El componente «Qwen3 TTS y clonación» no tiene el modelo Qwen3 Base para OpenVINO. Reinstálalo en Configuración → Componentes.");
+        }
+        // La copia a 24 kHz del perfil; los perfiles antiguos usan la muestra original.
+        let qwen = profile.get("engines").and_then(|e| e.get("qwen3_base"));
+        let reference_audio = qwen.and_then(|q| q.get("ref_audio").or_else(|| q.get("sample"))).and_then(Value::as_str).map(|p| sample_path(layout, p)).filter(|p| p.exists()).unwrap_or_else(|| sample.clone());
+        let seconds = audio::duration(layout, &reference_audio).await;
+        if seconds > 0.0 && !(3.0..=12.5).contains(&seconds) {
+            return err(format!("Qwen3 Base con OpenVINO necesita una muestra de 3 a 12 segundos y este perfil tiene {seconds:.1} s. Guarda el perfil con un fragmento más corto y su transcripción exacta."));
+        }
         let names = [("es", "Spanish"), ("en", "English"), ("fr", "French"), ("it", "Italian"), ("de", "German"), ("pt", "Portuguese"), ("zh", "Chinese"), ("ja", "Japanese"), ("ko", "Korean"), ("ru", "Russian")];
         let lang = names.iter().find(|(k, _)| *k == language).map(|(_, v)| *v).unwrap_or("Spanish");
-        run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), lang.into(), "--model".into(), "Qwen/Qwen3-TTS-12Hz-0.6B-Base".into(), "--ref-audio".into(), path_str(&sample), "--ref-text".into(), reference], "Qwen3").await?;
-    }
+        ("qwen3_base", run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), lang.into(), "--model".into(), "Qwen/Qwen3-TTS-12Hz-0.6B-Base".into(), "--ref-audio".into(), path_str(&reference_audio), "--ref-text".into(), reference, "--backend".into(), "openvino-cpu".into(), "--ov-model-dir".into(), path_str(&model)], "Qwen3 Base").await?)
+    };
     if !temp.exists() { return err("El motor de clonación no generó el WAV esperado."); }
     let rendered = audio::render(layout, &json!({ "input_path": path_str(&temp), "volume": audio::parse_percent(msg, "volume"), "effect": "none", "name": "clone_render" })).await?;
     let _ = std::fs::remove_file(&temp);
-    Ok(json!({ "path": rendered["path"], "bytes": rendered["bytes"], "profile": profile_name, "engine": engine }))
+    let result = json!({ "path": rendered["path"], "bytes": rendered["bytes"], "profile": profile_name, "engine": engine, "backend": backend_line(&stdout) });
+    let result = report(result, engine_id, Some(profile_name.clone()), started);
+    Ok(result)
 }
 
 // ================= Catálogo y estado =================
@@ -429,5 +516,19 @@ mod tests {
         assert!(chunks.len() == 3 && chunks.iter().all(|c| c.len() <= 3000));
         assert_eq!(signed(&json!({ "rate": 5 }), "rate", "%"), "+5%");
         assert_eq!(signed(&json!({ "pitch": "-3Hz" }), "pitch", "Hz"), "-3Hz");
+    }
+}
+
+#[cfg(test)]
+mod backend_tests {
+    use super::*;
+    #[test]
+    fn linea_de_ejecucion_y_errores_de_python() {
+        assert_eq!(backend_line("cargando\nLQTAC_BACKEND=OpenVINO · CPU\nOK OpenVINO CPU x.wav\n").as_deref(), Some("OpenVINO · CPU"));
+        assert_eq!(backend_line("OK x.wav"), None);
+        let trace = "Traceback (most recent call last):\n  File \"x.py\", line 3\nRuntimeError: Falta el modelo Qwen3 Base exportado a OpenVINO en C:/m\n";
+        assert_eq!(python_error(trace), "Falta el modelo Qwen3 Base exportado a OpenVINO en C:/m");
+        assert_eq!(python_error("algo raro"), "algo raro");
+        assert_eq!(engine_info("qwen3_base"), ("Qwen3 Base", "OpenVINO · CPU"));
     }
 }

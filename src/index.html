@@ -38,6 +38,16 @@
           <button class="nav-item" data-screen="editor"><span>◒</span> Editor de audio</button>
           <button class="nav-item" data-screen="settings"><span>⚙</span> Configuración</button>
           <button class="nav-item voxi-nav" id="voxi-nav"><img src="./assets/voxi/idle-still.webp" alt="" /> Voxi · asistente</button>
+          <section class="generation-report" id="generation-report" hidden aria-live="polite">
+            <p class="generation-report-title">Última locución</p>
+            <strong id="generation-report-state">—</strong>
+            <dl>
+              <div><dt>Motor</dt><dd id="generation-report-engine">—</dd></div>
+              <div><dt>Voz</dt><dd id="generation-report-voice">—</dd></div>
+              <div><dt>Ejecución</dt><dd id="generation-report-backend">—</dd></div>
+              <div><dt>Tiempo</dt><dd id="generation-report-time">—</dd></div>
+            </dl>
+          </section>
           <div class="sidebar-footer">
             <div class="status-dot"></div>
             <div>
@@ -143,7 +153,7 @@
             <div class="clone-layout">
               <div class="clone-card">
                 <h4>Perfil de voz</h4>
-                <p>Usa las muestras y perfiles locales de Voice Studio by LQTAC o crea uno nuevo con un WAV y su transcripción exacta.</p>
+                <p>Qwen3 Base clona con OpenVINO en CPU. Para crear un perfil, usa un WAV de 3 a 12 segundos y escribe la transcripción exacta de ese fragmento.</p>
                 <label>Perfil existente<select id="clone-profile"><option value="">Cargando perfiles…</option></select></label>
                 <label>Nombre del perfil<input id="clone-profile-name" placeholder="Ej.: Mi voz" /></label>
                 <label>Idioma<select id="clone-language"><option value="es">Español</option><option value="en">English</option><option value="fr">Français</option><option value="it">Italiano</option><option value="de">Deutsch</option></select></label>
@@ -154,7 +164,7 @@
               </div>
               <div class="clone-card">
                 <h4>Generar con la voz clonada</h4>
-                <label>Motor<select id="clone-engine"><option value="qwen">Qwen3 Base</option><option value="openvoice">OpenVoice V2</option></select></label>
+                <label>Motor<select id="clone-engine"><option value="qwen">Qwen3 Base · OpenVINO CPU</option><option value="openvoice">OpenVoice V2 · PyTorch</option></select></label>
                 <label>Texto clonado<textarea id="clone-text">Hola, esta es una prueba de generación con una voz clonada local.</textarea></label>
                 <div class="clone-sliders"><label>Velocidad<input id="clone-rate" type="range" min="-50" max="50" value="0" /><output id="clone-rate-value">+0%</output></label><label>Tono<input id="clone-pitch" type="range" min="-100" max="100" value="0" /><output id="clone-pitch-value">+0Hz</output></label><label>Volumen<input id="clone-volume" type="range" min="-50" max="50" value="0" /><output id="clone-volume-value">+0%</output></label></div>
                 <div class="action-row"><button class="primary-button" id="clone-generate">Generar y cargar audio</button><button class="secondary-button" id="clone-refresh">Actualizar perfiles</button></div>

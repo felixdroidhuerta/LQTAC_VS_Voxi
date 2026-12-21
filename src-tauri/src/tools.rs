@@ -97,6 +97,10 @@ async fn finalize(engine: &Engine, result: Value, args: &Value, kind: &str) -> R
     std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest).unwrap()).map_err(|e| e.to_string())?;
     let mut out = manifest;
     out["manifest_path"] = json!(manifest_path.to_string_lossy());
+    // Datos del panel «Última locución»: motor real, dónde se ejecutó y cuánto tardó.
+    if result["elapsed_seconds"].is_number() {
+        out["generation"] = json!({ "engine": result["engine_label"], "voice": result["voice"], "backend": result["backend"], "elapsed_seconds": result["elapsed_seconds"] });
+    }
     Ok(out)
 }
 
@@ -167,7 +171,7 @@ pub async fn call(engine: &Arc<Engine>, name: &str, args: Value) -> R<Value> {
         "voice_job_status" => engine.jobs.lock().unwrap().get(args["job_id"].as_str().unwrap_or("")).cloned().ok_or_else(|| "Trabajo no encontrado en esta sesión.".to_string()),
         "voice_analyze_audio" => audio::analyze(layout, &json!({ "input_path": args["path"] })).await,
         "voice_list_clone_profiles" => Ok(json!(tts::list_profiles(layout))),
-        "voice_save_clone_profile" => tts::save_profile(layout, &args),
+        "voice_save_clone_profile" => tts::save_profile(layout, &args).await,
         "voice_transcribe" => stt::transcribe(layout, &args).await,
         "voice_convert_audio" => audio::convert(layout, &args).await,
         "voice_merge_audio" => audio::merge(layout, &args).await,

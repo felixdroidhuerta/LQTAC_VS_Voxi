@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#6a3cac"/>
+      <stop offset="0.7" stop-color="#21193e"/>
+      <stop offset="1" stop-color="#21193e"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0.80" stop-color="#9160ff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#9160ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <circle cx="50" cy="50" r="50" fill="url(#halo)"/>
+  <circle cx="50" cy="50" r="42" fill="url(#bg)" stroke="#b894ff" stroke-width="2.6"/>
+  <g transform="translate(50 50) scale(1.06) translate(-32 -32)">
+    <circle cx="32" cy="32" r="28" fill="#241044" stroke="#b58aff" stroke-width="2"/>
+    <g stroke="#eee0ff" stroke-width="3" stroke-linecap="round" filter="url(#glow)">
+      <path d="M16 28v8 M24 22v20 M32 15v34 M40 23v18 M48 28v8"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,46 @@
+# VS Voxi · contexto para continuar el trabajo
+
+Proyecto de Félix Huerta (felixdroidhuerta), LQTAC Solutions. **Responde siempre en español**, también en los mensajes intermedios.
+
+## Reglas de trabajo con el usuario
+- **Avisa antes de recompilar el instalador** (lo pidió expresamente).
+- Los cambios van a la rama `tauri`. `main` sigue en la versión 1.0 (Electron) hasta que el usuario dé la 2.0 por buena.
+- Copia local del usuario: `C:\Users\Félix Huerta\Documents\LQTAC_VS_Voxi`. Los instaladores van a `release-output\` (está ignorada en git).
+- No uses PyTorch en el motor Qwen: todo con OpenVINO en CPU (decisión del usuario).
+
+## Qué es
+VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, con Voxi, un asistente con IA local y acceso a las herramientas MCP. Repositorio público: `felixdroidhuerta/LQTAC_VS_Voxi`, rama `tauri`.
+
+| Carpeta | Contenido |
+|---|---|
+| `src-tauri/` | Núcleo Rust: `tts.rs`, `audio.rs` (FFmpeg), `stt.rs`, `projects.rs`, `components.rs`, `voxi.rs`, `mcp_server.rs` (`VS Voxi.exe --mcp`), `mcp_clients.rs` (Claude Code, Claude Desktop y Codex), `webview2.rs` y `lib.rs` (modos sin ventana `--mcp-register=`, `--mcp-unregister=` y `--components-cli=`). |
+| `src/` | Interfaz (HTML/JS sin compilar). `tauri-bridge.js` ofrece las APIs antiguas de Electron. `voxi.js` contiene el asistente, los sprites con su coreografía y el botón. `splash.html` es la pantalla de carga. |
+| `installer/` | Instalador propio al estilo de LQTAC_Writers, en Tauri, con Voxi como guía. `src-tauri/src/setup.rs` y `ui/`. Lleva el programa dentro (`payload/vsvoxi.zip`) y se copia como `desinstalar.exe`. Antes de abrir ninguna ventana obliga a tener WebView2. |
+| `engine-src/qwen/` | Script de Qwen3-TTS solo con OpenVINO GenAI (voces predefinidas CustomVoice y clonación Base) y sus `requirements`. |
+| `build/` | `build-installer.ps1` (instalador), `build-qwen-openvino.ps1` (componente Qwen desde cero), `prepare-voxi-module.ps1` (IA de Voxi) y `build-components.ps1` (ZIP por partes y `components.json`). |
+| `.github/workflows/` | `windows.yml`: pruebas e instalador en cada push a `tauri`. `components.yml`: construye y publica los componentes al publicar una Release `components-v*`. |
+| `docs/` | `PUBLICAR_COMPONENTES.md`. Hay más contexto en `FUNCIONAMIENTO.md` y `developer.md`. |
+
+## Estado (22/12/2026)
+- El instalador `VS_Voxi_Setup_2.0.0.exe` se compila en GitHub Actions. Lleva FFmpeg real 9.1, WebView2, el manual y la conexión MCP. El usuario aún no ha confirmado cómo funciona en Windows.
+- Componentes publicados en la Release `components-v2.0.0`:
+  - `qwen`: OpenVINO, int8, 2,7 GB.
+  - `voxi`: llama.cpp y Qwen3-1.7B Q8, 1,8 GB.
+- La descarga e instalación de componentes desde la app **no se ha probado de principio a fin**: el entorno donde se hizo no llegaba a GitHub desde Rust.
+- Medido con Qwen CustomVoice en 2 núcleos: PyTorch 36,4 s; OpenVINO int8 16,7 s.
+- El panel «Última locución» muestra motor, voz, ejecución y tiempo en la generación normal, en el Clonador y en las voces de Voxi.
+
+## Pendiente
+1. Que el usuario pruebe en Windows el instalador, los componentes (Qwen y Voxi), una voz Qwen y una clonación ("OpenVINO · CPU"), y la conversación con Voxi usando el modelo real. Voxi solo se ha probado con un servidor simulado.
+2. Componentes `melo` (MeloTTS y OpenVoice V2, que siguen con PyTorch) y `stt`. Están sin publicar. Valorar pasar MeloTTS/OpenVoice a OpenVINO siguiendo el notebook oficial de OpenVoice. Una Release nueva `components-v2.0.1` debe incluir **todos** los componentes, porque la app solo mira la más reciente.
+3. Edge, Azure y Matxa no se han probado contra los servicios reales.
+4. Cuando el usuario dé por buena la 2.0, llevar `tauri` a `main`.
+
+## Comprobar
+```bash
+cd src-tauri && cargo test            # 19 + 3 + 1 + 1 pruebas
+test/ui-smoke.sh /tmp/shots           # interfaz real (Linux, xvfb)
+cd installer/src-tauri && cargo test  # necesita payload/ (ver build/build-installer.ps1)
+installer/test/smoke.sh /tmp/inst     # recorrido del instalador (Linux)
+```
+En Windows: `build\build-installer.ps1` genera `release-output\VS_Voxi_Setup_<versión>.exe`.

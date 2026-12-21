@@ -180,7 +180,7 @@ mod tests {
         std::fs::write(engine.join("runtime/.venv_qwen/pyvenv.cfg"), "home = C:\\otro\\Python312\nversion = 3.12.10\nexecutable = C:\\otro\\Python312\\python.exe\n").unwrap();
         assert_eq!(repair_venv_homes(engine), vec![".venv_qwen".to_string()]);
         let cfg = std::fs::read_to_string(engine.join("runtime/.venv_qwen/pyvenv.cfg")).unwrap();
-        assert!(cfg.contains(&engine.join("tools/python/Python312").to_string_lossy().to_string()));
+        assert!(cfg.contains(&engine.join("tools").join("python").join("Python312").to_string_lossy().to_string()));
         assert!(repair_venv_homes(engine).is_empty());
     }
 }

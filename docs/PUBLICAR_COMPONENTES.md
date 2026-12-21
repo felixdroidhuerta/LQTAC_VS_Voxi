@@ -147,7 +147,7 @@ Si todo está bien, el usuario lo comprueba así:
 ### Repetir tras un fallo
 
 - **Si no hubo que cambiar código:** basta con «Re-run failed jobs» en la ejecución.
-- **Si hubo que cambiar código en `tauri`:** la acción usa el código del commit de la etiqueta, así que hay que mover la etiqueta:
+- **Si hubo que cambiar código en `tauri`:** la acción descarga el código de la rama de la Release (`tauri`), así que también basta con «Re-run failed jobs» después de subir la corrección. Solo si se cambia el propio archivo `components.yml` hay que volver a crear la Release, porque GitHub usa el workflow del commit de la etiqueta:
 
 ```bash
 gh release delete components-v2.0.0 --repo felixdroidhuerta/LQTAC_VS_Voxi --yes --cleanup-tag

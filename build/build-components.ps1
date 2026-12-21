@@ -37,7 +37,7 @@ function Add-Entry([System.Collections.ArrayList]$list, [string]$source, [string
 }
 # Modelos de Hugging Face: solo refs y snapshots (con el contenido real); blobs duplicaría el tamaño.
 function Add-HfModels([System.Collections.ArrayList]$list, [string[]]$patterns) {
-  if (!(Test-Path -LiteralPath $HfCache)) { Write-Warning "No hay caché de Hugging Face en $HfCache: los modelos se descargarán la primera vez que se usen."; return }
+  if (!(Test-Path -LiteralPath $HfCache)) { Write-Warning "No hay caché de Hugging Face en ${HfCache}: los modelos se descargarán la primera vez que se usen."; return }
   foreach ($pattern in $patterns) {
     foreach ($dir in Get-ChildItem -LiteralPath $HfCache -Directory -Filter $pattern) {
       if ($list | Where-Object { $_.Target -eq "engine/runtime/hf_cache/hub/$($dir.Name)" }) { continue }

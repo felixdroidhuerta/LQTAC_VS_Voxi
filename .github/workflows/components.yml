@@ -17,7 +17,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
+      # El código de la rama de la Release (tauri), no el del commit de la etiqueta: si algo falla,
+      # se corrige en la rama y basta con «Re-run jobs», sin volver a crear la Release.
       - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.release.target_commitish }}' }
       - uses: actions/setup-python@v5
         id: py311
         with: { python-version: '3.11' }

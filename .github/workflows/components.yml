@@ -1,0 +1,48 @@
+# Construye y publica los componentes opcionales de VS Voxi en una Release de GitHub.
+# Se lanza al subir una etiqueta components-v<versión> (por ejemplo components-v2.0.0).
+#   - qwen: Qwen3-TTS solo con OpenVINO en CPU (voces predefinidas y clonación), sin PyTorch.
+#   - voxi: llama.cpp (CPU x64) y Qwen3-1.7B (GGUF oficial de Qwen) para hablar con Voxi.
+# MeloTTS/OpenVoice y STT siguen preparándose en un equipo con build\build-components.ps1.
+name: Componentes
+on:
+  push:
+    tags: ['components-v*']
+permissions:
+  contents: write
+jobs:
+  components:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        id: py311
+        with: { python-version: '3.11' }
+      - name: Versión
+        id: version
+        shell: pwsh
+        run: '"version=$("${{ github.ref_name }}".Substring("components-v".Length))" >> $env:GITHUB_OUTPUT'
+      - name: Qwen3-TTS con OpenVINO
+        shell: pwsh
+        env: { HF_HUB_DISABLE_PROGRESS_BARS: '1' }
+        run: ./build/build-qwen-openvino.ps1 -Output D:\qwen-engine -Python311 '${{ steps.py311.outputs.python-path }}'
+      - name: IA de Voxi
+        shell: pwsh
+        run: |
+          $models = 'D:\voxi-model'; New-Item -ItemType Directory -Path $models -Force | Out-Null
+          $base = 'https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main'
+          Invoke-WebRequest "$base/Qwen3-1.7B-Q8_0.gguf" -OutFile "$models\Qwen3-1.7B-Q8_0.gguf"
+          Invoke-WebRequest "$base/LICENSE" -OutFile "$models\LICENSE-Qwen3.txt"
+          ./build/prepare-voxi-module.ps1 -Model "$models\Qwen3-1.7B-Q8_0.gguf" -Version '${{ steps.version.outputs.version }}' -OutputDirectory D:\voxi-module
+          Copy-Item "$models\LICENSE-Qwen3.txt" D:\voxi-module\licenses\
+          # Runtime de Visual C++ junto a llama-server, por si el equipo no lo tiene.
+          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { if (!(Test-Path "D:\voxi-module\runtime\$dll")) { Copy-Item "$env:SystemRoot\System32\$dll" D:\voxi-module\runtime\ } }
+      - name: Empaquetar
+        shell: pwsh
+        run: ./build/build-components.ps1 -Version '${{ steps.version.outputs.version }}' -Engine D:\qwen-engine -Voxi D:\voxi-module -Only qwen,voxi -OutputDirectory D:\components
+      - name: Publicar
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $files = Get-ChildItem D:\components -File | ForEach-Object FullName
+          gh release create '${{ github.ref_name }}' --repo '${{ github.repository }}' --title 'Componentes ${{ steps.version.outputs.version }}' --notes 'Componentes opcionales de VS Voxi: Qwen3-TTS con OpenVINO en CPU (voces y clonación, sin PyTorch) e IA de Voxi (llama.cpp + Qwen3-1.7B).' @files

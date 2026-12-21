@@ -16,7 +16,10 @@
 - Qwen3 Base clona siempre con OpenVINO en CPU (`--backend openvino-cpu`, modelo en `engine/runtime/models/qwen3-base-openvino`), según `docs/QWEN_OPENVINO_Y_PANEL.md` de LQTAC_VS_Electron. El script y la exportación del modelo vienen de LQTAC_VS, rama `feature/qwen-openvino`; el componente Qwen incluye ya la carpeta del modelo.
 - Al guardar un perfil se prepara `samples/<perfil>_Qwen_OpenVINO_12s.wav` (mono, 24 kHz, PCM 16) y se valida la duración (3–12,5 s). Se rechaza con un mensaje claro la clonación con muestras fuera de ese rango.
 - Cada generación devuelve `engine_label`, `voice`, `backend` (de la línea `LQTAC_BACKEND=` de los scripts locales; en los servicios en línea, el servicio) y `elapsed_seconds`. El panel «Última locución» los muestra para la generación normal, el Clonador y las voces que genera Voxi.
-- Qwen CustomVoice (voces predefinidas) y OpenVoice V2 siguen con PyTorch, como indica la guía.
+- Ampliado después: las voces predefinidas (Qwen3 CustomVoice) también van con OpenVINO GenAI 2026.5.1 (`speaker`, `language`, `instruct`), así que el componente Qwen ya no lleva PyTorch. Script propio en `engine-src/qwen/qwen_local_generate.py` (openvino-genai, numpy y soundfile). Modelos exportados en int8 con optimum-intel 2.4.0 + PyTorch 2.11 CPU en un entorno aparte (`build/build-qwen-openvino.ps1`).
+- Medido aquí (2 núcleos, frase de 6 s): CustomVoice con PyTorch 36,4 s; con OpenVINO 22,4 s (fp32) y 16,7 s (int8). Modelos int8: 1,4 GB cada uno; entorno de Python con OpenVINO: 282 MB. Transcripciones con Whisper correctas en todos los casos, también la voz clonada generada a través de VS Voxi.
+- La acción **Componentes** (`.github/workflows/components.yml`, etiqueta `components-v*`) construye en Windows y publica los componentes `qwen` (OpenVINO) y `voxi` (llama.cpp + Qwen3-1.7B Q8 oficial). MeloTTS/OpenVoice y STT siguen pendientes de publicar.
+- OpenVoice V2 sigue con PyTorch.
 
 ### Voxi
 - Botón de asistente flotante (diseño de `Voxi-boton-animado.html`): abre y cierra el panel, «!» dorado cuando espera permiso y anillo que gira mientras trabaja.

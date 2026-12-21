@@ -1,0 +1,6 @@
+# Solo para exportar los modelos a OpenVINO (no se empaqueta). PyTorch 2.11 CPU se instala antes.
+optimum-intel[openvino]==2.4.0
+qwen-tts==0.1.1
+transformers==4.57.3
+torch==2.11.0
+torchaudio==2.11.0

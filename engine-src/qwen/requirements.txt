@@ -1,0 +1,6 @@
+# Entorno de uso de Qwen3-TTS en VS Voxi: OpenVINO en CPU, sin PyTorch.
+# openvino y openvino-genai deben tener la misma versión base.
+openvino==2026.5.1
+openvino-genai==2026.5.1.0
+numpy
+soundfile

@@ -28,7 +28,6 @@ if (!$Voxi) { $Voxi = Join-Path $projectRoot 'voxi-module' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot ('output\components-' + $Version) }
 if (Test-Path -LiteralPath $OutputDirectory) { throw "La carpeta de salida ya existe: $OutputDirectory. Elige otra para no sobrescribirla." }
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
-$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 
 # Lista de @{ Source; Target } (Target = ruta dentro de la instalación, con /).
 function Add-Entry([System.Collections.ArrayList]$list, [string]$source, [string]$target, [switch]$Optional) {
@@ -112,9 +111,11 @@ foreach ($id in $Only) {
   }
   $installedSize = Get-Size $staging
   $zip = Join-Path $OutputDirectory "$id-$Version.zip"
-  $tops = Get-ChildItem -LiteralPath $staging | ForEach-Object Name
-  & $tar -a -cf $zip -C $staging @tops
-  if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el ZIP de $id" }
+  # ZIP de .NET: admite rutas largas (entornos de Python) y archivos de más de 4 GB, y escribe las
+  # rutas con «/». tar.exe de Windows fallaba con algunas carpetas de site-packages.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  try { [IO.Compression.ZipFile]::CreateFromDirectory($staging, $zip, [IO.Compression.CompressionLevel]::Optimal, $false) }
+  catch { throw "No se pudo crear el ZIP de ${id}: $($_.Exception.Message)" }
   Remove-Item -LiteralPath $staging -Recurse -Force
   $total = (Get-Item -LiteralPath $zip).Length
   $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -66,7 +66,9 @@ foreach ($model in @(@{ Id = 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice'; Dir = 'qwen
   if (!(Test-Path -LiteralPath (Join-Path $target 'openvino_talker_model.xml'))) {
     Invoke-Checked "Exportar $($model.Id)" { & $cli export openvino --model $model.Id --trust-remote-code --weight-format $WeightFormat $target }
   }
-  foreach ($file in 'openvino_talker_model.xml', 'openvino_talker_model.bin', 'openvino_codec_decoder.xml') {
+  # Licencia de Qwen3-TTS (Apache 2.0) junto a cada modelo: el componente los redistribuye.
+  Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/QwenLM/Qwen3-TTS/main/LICENSE' -OutFile (Join-Path $target 'LICENSE-Qwen3-TTS.txt')
+  foreach ($file in 'openvino_talker_model.xml', 'openvino_talker_model.bin', 'openvino_codec_decoder.xml', 'LICENSE-Qwen3-TTS.txt') {
     $path = Join-Path $target $file
     if (!(Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -eq 0) { throw "La exportación de $($model.Id) no está completa: falta $file" }
   }

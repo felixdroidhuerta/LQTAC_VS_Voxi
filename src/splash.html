@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>VS Voxi</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #120c24; user-select: none; cursor: default; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: #f1ecff; }
+  .splash { position: fixed; inset: 0; background: #120c24 url("assets/splash.webp") center / cover no-repeat; animation: fade-in .45s ease-out both; }
+  .splash::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(14, 9, 30, .55) 0%, rgba(14, 9, 30, 0) 52%); pointer-events: none; }
+  .brand { position: absolute; z-index: 1; left: 7%; top: 50%; transform: translateY(-58%); }
+  .brand small { display: block; font-size: 12px; letter-spacing: .32em; color: #b9a6ff; text-transform: uppercase; }
+  .brand h1 { margin: 8px 0 6px; font-size: 54px; line-height: 1; font-weight: 700; letter-spacing: -.01em; text-shadow: 0 0 26px rgba(139, 92, 246, .55); }
+  .brand p { margin: 0; font-size: 15px; color: #cfc4f5; }
+  .loader { position: absolute; z-index: 1; left: 7%; bottom: 11%; width: 34%; }
+  .bar { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+  .bar span { display: block; height: 100%; width: 38%; border-radius: 4px; background: linear-gradient(90deg, #7c4dff, #c4a8ff); box-shadow: 0 0 12px #8b5cf6; animation: slide 1.25s ease-in-out infinite; }
+  .status { margin-top: 10px; font-size: 12.5px; color: #b8acdf; }
+  .version { position: absolute; z-index: 1; right: 2.4%; bottom: 3.2%; font-size: 11px; color: rgba(225, 215, 255, .55); }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(270%); } }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .splash { animation: none; } .bar span { animation: none; width: 100%; opacity: .7; } }
+</style>
+</head>
+<body>
+  <div class="splash" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <small>Voice Studio by LQTAC</small>
+      <h1>VS Voxi</h1>
+      <p>Tu estudio de voz con Voxi</p>
+    </div>
+    <div class="loader">
+      <div class="bar"><span></span></div>
+      <div class="status" id="status">Preparando el motor de voz…</div>
+    </div>
+    <div class="version">Versión 2.0.0</div>
+  </div>
+  <script>
+    // Mensajes de espera solo si la carga tarda; la ventana principal cierra esta pantalla al estar lista.
+    const steps = ['Preparando el motor de voz…', 'Cargando herramientas…', 'Despertando a Voxi…'];
+    let i = 0;
+    setInterval(() => { i = Math.min(i + 1, steps.length - 1); document.getElementById('status').textContent = steps[i]; }, 900);
+  </script>
+</body>
+</html>

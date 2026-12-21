@@ -1,8 +1,9 @@
-# Compila VS Voxi para Windows, pasa las pruebas y genera el instalador. Se lanza a mano o al publicar una etiqueta v*.
+# Compila VS Voxi para Windows, pasa las pruebas y genera el instalador. Se lanza a mano, al subir cambios a la rama tauri o al publicar una etiqueta v*.
 name: Windows
 on:
   workflow_dispatch:
   push:
+    branches: [tauri]
     tags: ['v*']
 jobs:
   build:

@@ -3,17 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Voice Studio by LQTAC</title>
+    <title>VS Voxi</title>
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./voxi.css" />
   </head>
   <body>
     <div class="app-shell">
       <header class="topbar">
         <div class="brand-lockup">
-          <img src="../assets/voice-studio-wave-icon.png" alt="Voice Studio" class="brand-logo" />
+          <img src="../assets/voxi-icon.png" alt="Voxi" class="brand-logo" />
           <div>
-            <h1>Voice Studio</h1>
-            <div class="brand-signature">by <img src="../assets/lqtac-wordmark.png" alt="LQTAC" /></div>
+            <h1>VS <span class="brand-voxi">Voxi</span></h1>
+            <div class="brand-signature">Voice Studio by <img src="../assets/lqtac-wordmark.png" alt="LQTAC" /></div>
           </div>
         </div>
         <div class="topbar-actions">
@@ -24,6 +25,7 @@
           <button class="ghost-button" id="export-project-top" hidden>Exportar proyecto</button>
           <button class="ghost-button export-top-button" id="export-audio-top">Exportar audio</button>
           <button class="ghost-button" id="check-runtime">Comprobar runtime</button>
+          <button class="voxi-top-button" id="voxi-open" title="Hablar con Voxi" aria-label="Hablar con Voxi"><img src="../assets/voxi/idle.webp" alt="" /><span>Voxi</span></button>
         </div>
       </header>
 
@@ -36,11 +38,12 @@
           <button class="nav-item" data-screen="projects"><span>◫</span> Proyectos</button>
           <button class="nav-item" data-screen="editor"><span>◒</span> Editor de audio</button>
           <button class="nav-item" data-screen="settings"><span>⚙</span> Configuración</button>
+          <button class="nav-item voxi-nav" id="voxi-nav"><img src="../assets/voxi/idle.webp" alt="" /> Voxi · asistente</button>
           <div class="sidebar-footer">
             <div class="status-dot"></div>
             <div>
               <strong id="runtime-label">Inicializando puente…</strong>
-              <small>Electron + Python local</small>
+              <small>Motor de voz local</small>
             </div>
           </div>
         </aside>
@@ -62,7 +65,7 @@
             <div>
               <div class="eyebrow purple">VOICE WORKSPACE</div>
               <h2 id="screen-title">Generación de voz</h2>
-              <p id="screen-description">Primera interfaz Electron conectada al runtime local de Voice Studio.</p>
+              <p id="screen-description">Genera una voz y conserva el audio disponible para editarlo.</p>
             </div>
             <div class="connection-card">
               <span class="status-dot" id="connection-dot"></span>
@@ -89,7 +92,7 @@
               </select>
               <div id="engine-fields"></div>
               <label for="voice-text">Texto</label>
-              <textarea id="voice-text">Bienvenido a la nueva edición Electron de Voice Studio by LQTAC.</textarea>
+              <textarea id="voice-text">Hola, soy Voxi. Bienvenido a VS Voxi, el estudio de voz de LQTAC.</textarea>
               <div class="voice-adjustments">
                 <label class="adjustment-field">Velocidad<div><input id="motor-rate" type="range" min="-50" max="50" value="0" /><input id="motor-rate-value" class="number-control" type="number" min="-50" max="50" value="0" /><span>%</span></div></label>
                 <label class="adjustment-field">Tono<div><input id="motor-pitch" type="range" min="-100" max="100" value="0" /><input id="motor-pitch-value" class="number-control" type="number" min="-100" max="100" value="0" /><span>Hz</span></div></label>
@@ -135,7 +138,7 @@
 
           <section class="panel clone-panel screen-section" id="clone-panel" data-screen-section="clone" hidden>
             <div class="panel-heading">
-              <div><span class="step-badge" style="background:#0ea5a8">♬</span><h3>Clonador de voz</h3></div>
+              <div><span class="step-badge" style="background:#c9962b">♬</span><h3>Clonador de voz</h3></div>
               <span class="panel-kicker">QWEN3 BASE · OPENVOICE V2</span>
             </div>
             <div class="clone-layout">
@@ -240,7 +243,7 @@
           </section>
 
           <section class="panel stt-panel screen-section" data-screen-section="stt" hidden>
-            <div class="panel-heading"><div><span class="step-badge" style="background:#0e7490">⌁</span><h3>Transcripción de audio</h3></div><button class="secondary-button" id="stt-refresh">Comprobar motores</button></div>
+            <div class="panel-heading"><div><span class="step-badge" style="background:#8b5cf6">⌁</span><h3>Transcripción de audio</h3></div><button class="secondary-button" id="stt-refresh">Comprobar motores</button></div>
             <p class="stt-note">Módulo independiente de Voice Studio. No comparte perfiles, modelos ni proyectos con LQTAC Studio.</p>
             <div class="stt-grid">
               <div class="stt-card">
@@ -283,19 +286,21 @@
           <section class="panel settings-panel screen-section" data-screen-section="settings" hidden>
             <div class="panel-heading"><div><span class="step-badge muted">⚙</span><h3>Configuración</h3></div><span class="panel-kicker">RUNTIME LOCAL</span></div>
             <div class="settings-grid">
-              <div><h4>Runtime</h4><p>Voice Studio usa Electron, el puente Python local y los modelos incluidos en el portable.</p><div class="settings-value"><span>Estado</span><strong id="settings-runtime-state">Comprobando…</strong></div><div class="settings-value"><span>Origen Python</span><strong id="settings-source-state">—</strong></div><div class="settings-value"><span>Proyectos locales</span><strong id="settings-projects-state">—</strong></div></div>
-              <div><h4>Acciones</h4><button class="secondary-button full-button" id="settings-check-runtime">Comprobar runtime</button><button class="primary-button full-button" id="settings-mcp-open">Configurar conexión MCP</button><button class="secondary-button full-button" id="settings-open-generation">Volver a generación</button></div>
+              <div><h4>Runtime</h4><p>VS Voxi usa Electron, el motor Python local y los componentes que tengas instalados.</p><div class="settings-value"><span>Estado</span><strong id="settings-runtime-state">Comprobando…</strong></div><div class="settings-value"><span>Origen Python</span><strong id="settings-source-state">—</strong></div><div class="settings-value"><span>Proyectos locales</span><strong id="settings-projects-state">—</strong></div></div>
+              <div><h4>Acciones</h4><button class="secondary-button full-button" id="settings-check-runtime">Comprobar runtime</button><button class="primary-button full-button" id="settings-mcp-open">Configurar conexión MCP</button><button class="secondary-button full-button" id="settings-voxi-servers">Servidores MCP de Voxi…</button><button class="secondary-button full-button" id="settings-open-generation">Volver a generación</button></div>
             </div>
-            <div class="migration-panel">
-              <div class="panel-heading"><div><span class="step-badge success">✓</span><h3>Base de migración</h3></div><span class="panel-kicker">FASE 1</span></div>
-              <div class="migration-list"><div><span class="check">✓</span><span>Shell Electron y aislamiento por preload</span></div><div><span class="check">✓</span><span>Logo actualizado integrado en la UI</span></div><div><span class="check">✓</span><span>Puente JSON-lines con Python local</span></div><div><span class="check">✓</span><span>Generación real y proyectos .tacvs conectados</span></div></div>
+            <div class="components-panel" id="components-panel">
+              <div class="panel-heading"><div><span class="step-badge gold">⬇</span><h3>Componentes opcionales</h3></div><button class="secondary-button" id="components-check">Buscar versiones</button></div>
+              <p class="components-note">Las piezas pesadas no van en el instalador. Instálalas o quítalas aquí cuando las necesites; se descargan de GitHub y se comprueban con SHA-256.</p>
+              <div class="components-list" id="components-list"></div>
+              <div class="components-progress" id="components-progress" hidden><div class="components-bar"><span id="components-bar-fill"></span></div><span id="components-progress-text"></span><button class="secondary-button" id="components-cancel">Cancelar</button></div>
             </div>
           </section>
         </section>
       </main>
       <dialog id="mcp-dialog" class="mcp-dialog">
-        <div class="panel-heading"><div><span class="step-badge" style="background:#0e7490">MCP</span><h3>Conexión MCP</h3></div><span class="panel-kicker">CODEX · CLAUDE</span></div>
-        <p>Permite que Codex, Claude u otro cliente MCP consulte motores y voces, genere narraciones, procese audio y prepare tomas para Cinema Studio. Voice Studio no necesita estar abierto mientras se utiliza el MCP.</p>
+        <div class="panel-heading"><div><span class="step-badge" style="background:#8b5cf6">MCP</span><h3>Conexión MCP</h3></div><span class="panel-kicker">CODEX · CLAUDE</span></div>
+        <p>Permite que Codex, Claude u otro cliente MCP consulte motores y voces, genere narraciones, procese audio y prepare tomas para Cinema Studio. VS Voxi no necesita estar abierto mientras se utiliza el MCP. Voxi ya usa estas herramientas dentro de la app sin configurar nada.</p>
         <div class="mcp-status"><span>Claude Code <b id="mcp-claude-state">Comprobando…</b></span><span>Codex <b id="mcp-codex-state">Comprobando…</b></span></div>
         <label>Configuración para<select id="mcp-client"><option value="claude">Claude Code (comando)</option><option value="claudeJson">Claude Desktop / .mcp.json (JSON)</option><option value="codex">Codex (config.toml)</option><option value="json">Otros clientes MCP (JSON)</option></select></label>
         <textarea id="mcp-configuration" readonly spellcheck="false"></textarea>
@@ -315,9 +320,11 @@
           </div>
         </section>
       </div>
-      <footer class="statusbar"><span id="status-message">Preparando Voice Studio by LQTAC Electron…</span><span id="project-path"></span><span id="source-path"></span></footer>
+      <footer class="statusbar"><span id="status-message">Preparando VS Voxi…</span><span id="project-path"></span><span id="source-path"></span></footer>
     </div>
     <script src="./transcript-editor.js"></script>
     <script src="./app.js"></script>
+    <script src="./components.js"></script>
+    <script src="./voxi.js"></script>
   </body>
 </html>

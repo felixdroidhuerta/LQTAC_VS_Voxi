@@ -1,56 +1,45 @@
-# Voice Studio by LQTAC - Electron
+# VS Voxi · Voice Studio by LQTAC
 
-## MCP para Codex y Claude
+<img src="assets/voxi-icon.png" alt="Voxi" width="120" align="right" />
 
-Incluye `mcp/server.cjs`, un servidor MCP local para descubrir motores, modelos, idiomas y voces; generar pruebas y narraciones; procesar audio; administrar proyectos TACVS y preparar tomas para Cinema Studio. En el portable se registra desde **Ajustes → Configurar conexión MCP** o con `claude mcp add` / `config.toml`. Consulta `mcp/CONFIGURACION.md` (incluye el caso de rutas con espacio de no separación) y `mcp/manual/`.
+VS Voxi es la edición de Voice Studio con **Voxi**, un asistente con IA local que habla contigo por escrito y usa las herramientas MCP del programa por ti. Parte de [LQTAC_VS_Electron](https://github.com/felixdroidhuerta/LQTAC_VS_Electron) (se conserva su historial) y mantiene todas sus herramientas: generación con Edge, Azure, Qwen, MeloTTS y Matxa; clonador; STT; editor con FX, fusión, conversión e IDTAG; proyectos `.tacvs`; y el servidor MCP para Claude y Codex.
 
-Repositorio independiente: `felixdroidhuerta/LQTAC_VS_Electron`.
+## Novedades frente a VS Electron
 
-## Descargar el portable
+- **Voxi**: panel flotante con el personaje (9 expresiones), modelo local con llama.cpp + Qwen3, como Qbit en Cinema Studio, y acceso a las 18 herramientas MCP de Voice Studio. Puede usar también otros servidores MCP, por ejemplo Cinema Studio. Consulta datos por su cuenta, pero **pide permiso antes de crear cualquier archivo** y no puede borrar proyectos.
+- **Instalador ligero** (Inno Setup) con desinstalador. Lleva la app y el motor de voz base; los componentes pesados (Qwen3 y clonación, MeloTTS y OpenVoice, STT, IA de Voxi) se eligen en el asistente y se descargan de las Releases con comprobación SHA-256. También se instalan y desinstalan después desde **Configuración → Componentes**.
+- **Construcción más eficiente**: `build/build-app.cjs` es incremental (una recompilación sin cambios tarda menos de un segundo), copia el motor con una lista de lo necesario (sin modelos, venvs opcionales, descargas, registros, ffplay ni perfiles personales) y quita de Electron los idiomas que no se usan. Ya no depende de una carpeta fija en Documentos.
+- **Ejecución más eficiente**: un único puente Python compartido por la ventana, el MCP y Voxi, que atiende varias peticiones a la vez (una clonación larga ya no bloquea el editor). El análisis de onda es unas 2 veces más rápido, la lista de proyectos ya no pasa FFmpeg por cada proyecto cada vez que se abre, la conversión por lotes hace 3 archivos a la vez y el motor arranca mientras se pinta la ventana.
+- Colores, icono e instalador con la identidad de Voxi.
 
-La distribución Windows está en **Releases**, con Electron, el backend Python, herramientas y modelos STT incluidos. No se incluyen proyectos, grabaciones ni perfiles personales de clonación. Para clonar una voz, crea tu propio perfil dentro de la aplicación.
+## Uso
 
-Si la descarga aparece dividida en partes, descarga todas las partes y el script de reconstrucción a la misma carpeta. Ejecuta el script para reconstruir el ZIP y después extrae su contenido completo. Abre `LQTAC Voice Studio Electron.exe` dentro de la carpeta extraída. Edge TTS necesita conexión a Internet; STT usa los motores locales incluidos.
+Instala `VS_Voxi_Setup_<versión>.exe` desde **Releases**. No necesita administrador. La carpeta instalada también sirve como portable. El manual (Ayuda → Manual) explica Voxi y los componentes.
 
-El código fuente no contiene los runtimes ni los modelos binarios grandes: esos componentes se distribuyen en la Release. Para desarrollo, instala dependencias con `pnpm install` y prepara el backend Python descrito debajo.
-
-Migración de Voice Studio desde CustomTkinter hacia Electron, con edición de audio local y portable.
-
-## Arquitectura
-
-- Electron controla la ventana y la nueva UI HTML/CSS/JS.
-- `preload.cjs` expone una API mínima y segura al renderer.
-- `backend/voice_bridge.py` mantiene un puente JSON-lines con el runtime Python original.
-- Durante desarrollo, el runtime original se resuelve automáticamente en `..\LQTAC_VS`.
-- El logo actualizado vive en `assets/lqtac_voice_studio_logo.png`.
-
-## Arranque
+## Desarrollo
 
 ```powershell
 pnpm install
-pnpm start
+pnpm start          # usa el motor Python de ..\LQTAC_VS (o $env:LQTAC_VOICE_SOURCE_ROOT)
+pnpm test           # pruebas de rutas, componentes, MCP real y bucle de Voxi
+pnpm mcp            # servidor MCP stdio
 ```
 
-También se puede indicar otra ubicación del proyecto Python:
+Para probar Voxi en desarrollo, prepara su módulo y cópialo como `voxi\` en la raíz del repositorio:
 
 ```powershell
-$env:LQTAC_VOICE_SOURCE_ROOT = 'C:\ruta\a\LQTAC_VS'
-pnpm start
+powershell -File build\prepare-voxi-module.ps1 -FromQbit "C:\ruta\Cinema Studio\qbit"   # o -Model <archivo .gguf>
+Copy-Item voxi-module voxi -Recurse
 ```
 
-## Estado de la migración
-
-La interfaz incluye generación Edge con controles deslizantes de velocidad, tono y volumen; clonación local con perfiles Qwen3 Base/OpenVoice V2; forma de onda real en vista previa y editor; cursor de posición; selección; recortes; división con `S`; reproducción de selección; FX configurables; fusión; conversión; IDTAG y carátula. Las operaciones de audio se ejecutan con FFmpeg dentro del runtime portable.
-
-## Versión portable
-
-Para crear una carpeta que no requiera instalar Electron ni Python en el equipo destino, ejecuta `CREAR_PORTABLE_LQTAC_VOICE_STUDIO.bat` o:
+## Publicar una versión
 
 ```powershell
-pnpm install
-powershell -ExecutionPolicy Bypass -File .\BUILD_PORTABLE.ps1
+# 1. Instalador (necesita Inno Setup 6: winget install JRSoftware.InnoSetup)
+CREAR_INSTALADOR_VS_VOXI.bat                      # → release-output\VS_Voxi_Setup_<versión>.exe
+# 2. Componentes opcionales (solo cuando cambian)
+powershell -File build\build-components.ps1 -Version 1.0.0 -Stt <carpeta data\stt> -Voxi voxi-module
+gh release create components-v1.0.0 --repo felixdroidhuerta/LQTAC_VS_Voxi output\components-1.0.0\*
 ```
 
-El resultado se genera fuera del proyecto, en `Documents\LQTAC_Voice_Studio_Electron_Portable_v0.1.0`. Copia la carpeta completa y ejecuta `INICIAR_LQTAC_VOICE_STUDIO.bat`.
-
-Si ya existe el portable y solo quieres aplicar cambios de UI o lógica, ejecuta `ACTUALIZAR_PORTABLE_LQTAC_VOICE_STUDIO.bat`; no vuelve a copiar los modelos pesados.
+`developer.md` explica la arquitectura y `FUNCIONAMIENTO.md` recoge lo que hace cada función, cómo se ha validado y sus límites.

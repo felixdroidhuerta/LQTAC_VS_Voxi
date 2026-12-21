@@ -6,7 +6,7 @@ editor.className = oldTranscript.className;
 editor.contentEditable = 'true';
 editor.setAttribute('role', 'textbox');
 editor.setAttribute('aria-label', 'Editor de transcripción');
-editor.style.cssText = 'min-height:320px;padding:14px;white-space:pre-wrap;overflow:auto;border:1px solid #2b3c60;border-radius:9px;background:#080f20;font:14px "Segoe UI";';
+editor.style.cssText = 'min-height:320px;padding:14px;white-space:pre-wrap;overflow:auto;border:1px solid #33284f;border-radius:9px;background:#0d0a19;font:14px "Segoe UI";';
 Object.defineProperty(editor, 'value', { get() { return this.innerText; }, set(value) { this.innerText = value; } });
 oldTranscript.replaceWith(editor);
 const toolbar = document.createElement('div');
@@ -56,7 +56,7 @@ document.addEventListener('click', event => { if (!help.contains(event.target)) 
 document.addEventListener('keydown', event => { if (event.key === 'Escape') help.open = false; });
 const about = document.createElement('dialog');
 about.className = 'about-dialog';
-about.innerHTML = '<img class="about-icon" src="../assets/voice-studio-wave-icon.png" alt=""><h2>Voice Studio</h2><div class="brand-signature">by <img src="../assets/lqtac-wordmark.png" alt="LQTAC"></div><p>Versión Python de referencia: V1.14 · Electron 0.1.0</p><p>Generación, clonación y transcripción de voz.<br>Edición de audio, efectos y proyectos.<br>Proyecto LoQueTengoAquiColgado Voice Studio.</p><p>Creado por LoQueTengoAquiColgado.<br>Asistencia técnica y desarrollo iterativo con ChatGPT.</p><p>Componentes locales: FFmpeg, SoX, Edge TTS, Azure Speech, MeloTTS, OpenVoice V2, Qwen Local y Clonador.</p>';
+about.innerHTML = '<img class="about-icon" src="../assets/voxi-icon.png" alt=""><h2>VS Voxi</h2><div class="brand-signature">Voice Studio by <img src="../assets/lqtac-wordmark.png" alt="LQTAC"></div><p>Versión 1.0.0 · basada en LQTAC Voice Studio Electron 0.1.1 y el motor Python V1.14</p><p>Generación, clonación y transcripción de voz.<br>Edición de audio, efectos y proyectos.<br>Voxi, asistente local con acceso a las herramientas MCP.</p><p>Creado por LoQueTengoAquiColgado.<br>Asistencia técnica y desarrollo iterativo con ChatGPT y Claude.</p><p>Componentes locales: FFmpeg, SoX, Edge TTS, Azure Speech, MeloTTS, OpenVoice V2, Qwen Local, Whisper.cpp, faster-whisper y llama.cpp.</p>';
 document.body.append(about);
 button('Cerrar', () => about.close(), about);
 button('Acerca de…', () => { help.open = false; about.showModal(); }, menu);

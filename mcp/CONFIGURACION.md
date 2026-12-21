@@ -2,15 +2,15 @@
 
 Voice Studio incluye un servidor MCP local (`mcp/server.cjs`) que funciona por `stdio`. No necesita Node instalado ni que Voice Studio esté abierto: el propio EXE portable hace de runtime cuando se lanza con `ELECTRON_RUN_AS_NODE=1`.
 
-En todas las opciones hace falta la **ruta absoluta** de la carpeta portable, que llamaremos `<PORTABLE>` (la carpeta que contiene `LQTAC Voice Studio Electron.exe`).
+En todas las opciones hace falta la **ruta absoluta** de la carpeta portable, que llamaremos `<PORTABLE>` (la carpeta que contiene `VS Voxi.exe`).
 
 ## Opción 1 · Desde la propia aplicación (recomendada)
 
 1. Abre Voice Studio → **Ajustes** → **Configurar conexión MCP**.
-2. El diálogo muestra si `voice-studio` ya está registrado en Claude Code y en Codex (*Registrado*, *Registrado con otras rutas*, *No registrado*).
+2. El diálogo muestra si `vs-voxi` ya está registrado en Claude Code y en Codex (*Registrado*, *Registrado con otras rutas*, *No registrado*).
 3. Elige el cliente en **Configuración para** y pulsa **Registrar en Claude Code** / **Registrar en Codex**.
    - La aplicación escribe la entrada con las rutas reales del EXE, por lo que evita los problemas de copiar y pegar rutas (ver *Usuarios con caracteres especiales*).
-   - Antes de modificar el archivo guarda una copia `*.bak-voicestudio`.
+   - Antes de modificar el archivo guarda una copia `*.bak-vsvoxi`.
 4. Abre una **sesión nueva** del cliente: los servidores MCP solo se cargan al iniciar sesión.
 
 Con **Copiar configuración** obtienes el texto para configurarlo a mano en cualquiera de los formatos siguientes.
@@ -18,7 +18,7 @@ Con **Copiar configuración** obtienes el texto para configurarlo a mano en cual
 ## Opción 2 · Claude Code (comando)
 
 ```powershell
-claude mcp add voice-studio --scope user -e ELECTRON_RUN_AS_NODE=1 -- "<PORTABLE>\LQTAC Voice Studio Electron.exe" "<PORTABLE>\resources\app\mcp\server.cjs"
+claude mcp add vs-voxi --scope user -e ELECTRON_RUN_AS_NODE=1 -- "<PORTABLE>\VS Voxi.exe" "<PORTABLE>\resources\app\mcp\server.cjs"
 ```
 
 - `--scope user` lo deja disponible en todos los proyectos (se guarda en `%USERPROFILE%\.claude.json`).
@@ -32,9 +32,9 @@ Añade la entrada dentro de `mcpServers` en `%USERPROFILE%\.claude.json` (Claude
 ```json
 {
   "mcpServers": {
-    "voice-studio": {
+    "vs-voxi": {
       "type": "stdio",
-      "command": "<PORTABLE>\LQTAC Voice Studio Electron.exe",
+      "command": "<PORTABLE>\VS Voxi.exe",
       "args": ["<PORTABLE>\resources\app\mcp\server.cjs"],
       "env": { "ELECTRON_RUN_AS_NODE": "1" }
     }
@@ -42,7 +42,7 @@ Añade la entrada dentro de `mcpServers` en `%USERPROFILE%\.claude.json` (Claude
 }
 ```
 
-No sustituyas el archivo entero: añade solo la clave `voice-studio` y conserva los demás servidores.
+No sustituyas el archivo entero: añade solo la clave `vs-voxi` y conserva los demás servidores.
 
 Alternativa sin variables de entorno: `"command": "<PORTABLE>\VOICE_STUDIO_MCP.cmd"` sin `args` ni `env` (el `.cmd` ya fija `ELECTRON_RUN_AS_NODE`).
 
@@ -51,13 +51,13 @@ Alternativa sin variables de entorno: `"command": "<PORTABLE>\VOICE_STUDIO_MCP.c
 Añade este bloque a `%USERPROFILE%\.codex\config.toml` (o a `%CODEX_HOME%\config.toml`):
 
 ```toml
-[mcp_servers.voice-studio]
-command = '<PORTABLE>\LQTAC Voice Studio Electron.exe'
+[mcp_servers.vs-voxi]
+command = '<PORTABLE>\VS Voxi.exe'
 args = ['<PORTABLE>\resources\app\mcp\server.cjs']
 startup_timeout_sec = 30
 tool_timeout_sec = 180
 
-[mcp_servers.voice-studio.env]
+[mcp_servers.vs-voxi.env]
 ELECTRON_RUN_AS_NODE = "1"
 ```
 
@@ -78,7 +78,7 @@ Si devuelve algo, no escribas la ruta a mano. Opciones:
 
   ```powershell
   $p = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'LQTAC_Voice_Studio_Electron_Portable'
-  claude mcp add voice-studio --scope user -e ELECTRON_RUN_AS_NODE=1 -- "$p\LQTAC Voice Studio Electron.exe" "$p\resources\app\mcp\server.cjs"
+  claude mcp add vs-voxi --scope user -e ELECTRON_RUN_AS_NODE=1 -- "$p\VS Voxi.exe" "$p\resources\app\mcp\server.cjs"
   ```
 
   Ajusta el nombre de la carpeta si el portable está en otro sitio.
@@ -90,7 +90,7 @@ En una sesión nueva del cliente deben aparecer las herramientas `voice_studio_s
 Prueba manual del arranque, sin cliente MCP (debe quedarse esperando en silencio; ciérralo con Ctrl+C):
 
 ```powershell
-$env:ELECTRON_RUN_AS_NODE = '1'; & "<PORTABLE>\LQTAC Voice Studio Electron.exe" "<PORTABLE>\resources\app\mcp\server.cjs"
+$env:ELECTRON_RUN_AS_NODE = '1'; & "<PORTABLE>\VS Voxi.exe" "<PORTABLE>\resources\app\mcp\server.cjs"
 ```
 
 Si aparece un error de Python, comprueba `resources\LQTAC_VS\runtime\.venv\Scripts\python.exe` (ver `mcp/manual/troubleshooting.md`).

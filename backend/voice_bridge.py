@@ -16,6 +16,9 @@ import math
 import struct
 import subprocess
 import shutil
+import threading
+from array import array
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -74,7 +77,7 @@ def voice_catalog(message: dict | None = None) -> dict:
     ]
     if include_voices and (not requested or requested == "edge"):
         try:
-            edge_voices = list_edge_voices()
+            edge_voices = cached_edge_voices()
             edge = next(item for item in engines if item["id"] == "edge")
             edge["voices"] = edge_voices
             edge["languages"] = sorted({item.get("locale") for item in edge_voices if item.get("locale")})
@@ -275,15 +278,19 @@ def analyze_audio(message: dict) -> dict:
         raise RuntimeError((process.stderr or b"No se pudo leer el audio.").decode("utf-8", errors="replace").strip())
     raw = process.stdout or b""
     usable = len(raw) - (len(raw) % 2)
-    samples = struct.unpack(f"<{usable // 2}h", raw[:usable]) if usable else ()
+    # array + max/min por bloque se ejecutan en C: unas 50 veces más rápido que recorrer cada muestra en Python.
+    samples = array("h")
+    samples.frombytes(raw[:usable])
+    if sys.byteorder != "little":
+        samples.byteswap()
     duration = len(samples) / sample_rate if samples else 0.0
-    bucket_count = min(1400, max(80, len(samples) // 80)) if samples else 0
     peaks = []
+    bucket_count = min(1400, max(80, len(samples) // 80)) if samples and message.get("peaks", True) else 0
     if bucket_count:
         bucket_size = max(1, math.ceil(len(samples) / bucket_count))
-        for index in range(bucket_count):
-            bucket = samples[index * bucket_size:(index + 1) * bucket_size]
-            peaks.append(round(max((abs(sample) for sample in bucket), default=0) / 32768.0, 4))
+        for start in range(0, len(samples), bucket_size):
+            bucket = samples[start:start + bucket_size]
+            peaks.append(round(max(max(bucket), -min(bucket)) / 32768.0, 4))
     return {"path": str(source), "duration": round(duration, 3), "sample_rate": sample_rate, "peaks": peaks}
 
 
@@ -768,7 +775,7 @@ def handle(message: dict) -> object:
     if operation == "stt:transcribe":
         return stt_transcribe(message)
     if operation == "edge:list_voices":
-        return list_edge_voices()
+        return cached_edge_voices()
     if operation == "edge:generate":
         return generate_edge(message)
     if operation == "voice:generate":
@@ -794,16 +801,54 @@ def handle(message: dict) -> object:
     raise ValueError(f"Operación no soportada: {operation}")
 
 
-for raw_line in sys.stdin:
-    if not raw_line.strip():
-        continue
-    message = json.loads(raw_line)
+# Las operaciones son casi todas procesos externos (FFmpeg, motores locales) o red (Edge), así que varios hilos
+# bastan para atender a la vez la ventana, Voxi y el MCP. Las que escriben configuración compartida van en serie.
+OUTPUT_LOCK = threading.Lock()
+SERIAL_LOCK = threading.Lock()
+SERIAL_OPERATIONS = {"clone:save_profile"}
+_edge_voices_cache: dict = {}
+
+
+def cached_edge_voices() -> list[dict]:
+    # El catálogo Edge tarda ~1 s en llegar y no cambia durante la sesión.
+    if "voices" not in _edge_voices_cache:
+        _edge_voices_cache["voices"] = list_edge_voices()
+    return _edge_voices_cache["voices"]
+
+
+def respond(message: dict) -> None:
     response = {"id": message.get("id")}
     try:
-        response["result"] = handle(message)
+        if message.get("op") in SERIAL_OPERATIONS:
+            with SERIAL_LOCK:
+                response["result"] = handle(message)
+        else:
+            response["result"] = handle(message)
     except Exception as error:  # pragma: no cover - contrato del proceso puente
         response["ok"] = False
         response["error"] = str(error)
     else:
         response["ok"] = True
-    print(json.dumps(response, ensure_ascii=False), flush=True)
+    line = json.dumps(response, ensure_ascii=False)
+    with OUTPUT_LOCK:
+        print(line, flush=True)
+
+
+def serve() -> None:
+    workers = max(2, min(6, (os.cpu_count() or 4)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="voice-op") as pool:
+        for raw_line in sys.stdin:
+            if not raw_line.strip():
+                continue
+            try:
+                message = json.loads(raw_line)
+            except ValueError:
+                continue
+            if message.get("op") == "ping":
+                respond(message)
+            else:
+                pool.submit(respond, message)
+
+
+if __name__ == "__main__":
+    serve()

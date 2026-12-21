@@ -1,3 +1,46 @@
+# VS Voxi 1.0 · Voice Studio by LQTAC
+
+VS Voxi es la edición de Voice Studio con Voxi, un asistente local que habla contigo por escrito y usa las herramientas del programa por ti. Conserva todas las herramientas de LQTAC Voice Studio Electron: generación (Edge, Azure, Qwen, MeloTTS, Matxa), clonador, STT, editor con FX, fusión, conversión, IDTAG, proyectos .tacvs y la conexión MCP.
+
+## Instalación
+
+- Ejecuta VS_Voxi_Setup_1.0.0.exe. No necesita administrador: se instala en tu usuario (por defecto en AppData\Local\Programs\VS Voxi).
+- Elige un tipo de instalación: Base (lo más ligero), Recomendada (base + IA de Voxi), Completa o Personalizada.
+- Los componentes pesados no van dentro del instalador: al terminar, VS Voxi los descarga de GitHub y comprueba cada parte con SHA-256. Si no hay conexión, la instalación termina igual y los instalas después.
+- Para desinstalar usa "Desinstalar VS Voxi" en el menú Inicio o en Configuración de Windows. Te pregunta si quieres conservar tus proyectos, audios y perfiles de voz.
+
+## Componentes opcionales
+
+Configuración → Componentes opcionales muestra cada componente con su estado y su tamaño, y permite instalarlo, actualizarlo o desinstalarlo en cualquier momento:
+
+- Qwen3 TTS y clonación de voz (motor Qwen y Clonador con Qwen3 Base).
+- MeloTTS y OpenVoice V2.
+- Transcripción local (Whisper.cpp y faster-whisper con el modelo small).
+- IA de Voxi (llama.cpp y un modelo Qwen3 pequeño, sin conexión).
+
+Desinstalar un componente borra solo sus archivos: tus proyectos, audios y perfiles se conservan.
+
+## Voxi, el asistente
+
+- Ábrelo con el botón Voxi de la barra superior o con "Voxi · asistente" en el menú lateral. El panel flota, se arrastra por la cabecera y no bloquea el programa.
+- Escríbele lo que quieres: "¿qué voces en español hay?", "genera una prueba con Elvira", "convierte el audio activo a WAV 16 kHz", "transcribe este audio", "divide el audio en el segundo 12".
+- Voxi conoce el audio activo, la pantalla y el proyecto abiertos. "Este audio" es el audio activo.
+- Consulta datos por su cuenta (catálogo de voces, análisis, proyectos), pero antes de crear cualquier archivo te enseña lo que va a hacer y espera a que pulses Hacer. Puedes marcar "No preguntar más en esta conversación" para esa herramienta. Voxi no puede borrar proyectos ni crear perfiles de clonación: eso lo haces tú desde sus pantallas.
+- Los audios que genera aparecen en el chat con "Abrir en el editor" (lo carga como nueva toma) y "Mostrar archivo".
+- El botón del altavoz hace que Voxi lea sus respuestas en voz alta con Edge TTS (necesita Internet). Por defecto está apagado.
+- Voxi cambia de expresión según lo que hace: escucha mientras escribes, piensa, trabaja, te avisa cuando necesita permiso, celebra cuando algo sale bien y duerme si su IA no está instalada.
+- Configuración → Servidores MCP de Voxi permite darle herramientas de otros programas (por ejemplo Cinema Studio) con el mismo formato que Claude. "Copiar los de Claude Code" añade los que ya tienes registrados allí. Voxi pide permiso antes de usar cualquier herramienta externa que no sea solo de lectura.
+
+## Datos y carpetas
+
+- data\projects: proyectos .tacvs. data\outputs: audios generados. data\stt: motores y modelos de transcripción.
+- engine: motor de voz Python. voxi: IA de Voxi. components: registro de los componentes instalados.
+- La carpeta de instalación también funciona como portable: cópiala entera para llevártela.
+
+---
+
+A partir de aquí, el manual describe el motor de voz original (LQTAC Voice Studio V1.14), que VS Voxi usa por dentro.
+
 # LQTAC Voice Studio V1.14
 
 ## Novedades de V1.14

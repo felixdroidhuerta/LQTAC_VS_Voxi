@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
 
-title LQTAC Voice Studio Electron
+title VS Voxi
 set "APP_ROOT=%~dp0"
 cd /d "%APP_ROOT%"
 
 echo ============================================================
-echo   LQTAC Voice Studio Electron
+echo   VS Voxi
 echo ============================================================
 echo.
 
@@ -42,7 +42,7 @@ if not exist "%APP_ROOT%node_modules\.bin\electron.cmd" (
     )
 )
 
-echo Arrancando LQTAC Voice Studio Electron...
+echo Arrancando VS Voxi...
 call %PNPM_CMD% start
 set "EXIT_CODE=%ERRORLEVEL%"
 

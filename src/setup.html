@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>VS Voxi · Componentes opcionales</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      html, body { min-width: 0; height: 100%; }
+      body { display: flex; flex-direction: column; padding: 22px 26px; gap: 14px; overflow: auto; }
+      .head { display: flex; align-items: center; gap: 14px; }
+      .head img { width: 84px; height: 84px; filter: drop-shadow(0 0 14px var(--glow)); }
+      .head p { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+      ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+      li { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(13, 10, 25, .6); font-size: 12px; }
+      li strong { font-size: 13px; }
+      li .state { color: var(--muted); text-align: right; }
+      li.ok .state { color: var(--green); } li.fail .state { color: #ff8a9b; }
+      .bar { grid-column: 1 / -1; height: 6px; border-radius: 9px; background: #1b1430; overflow: hidden; }
+      .bar span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--purple), var(--gold)); }
+      .foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: auto; }
+      .foot span { color: var(--muted); font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <div class="head">
+      <img id="avatar" src="../assets/voxi/procesando.webp" alt="" />
+      <div><h2>Instalando componentes</h2><p>Se descargan de GitHub y se comprueban con SHA-256. Puedes cerrar esta ventana: luego los instalas en Configuración → Componentes.</p></div>
+    </div>
+    <ul id="items"></ul>
+    <div class="foot"><span id="message">Consultando GitHub…</span><button class="secondary-button" id="close">Cancelar</button></div>
+    <script>
+      (async () => {
+        const ids = (new URLSearchParams(location.search).get('ids') || '').split(',').filter(Boolean);
+        const items = document.querySelector('#items'), message = document.querySelector('#message'), button = document.querySelector('#close'), avatar = document.querySelector('#avatar');
+        const status = await window.vsComponents.status();
+        const rows = new Map();
+        for (const id of ids) {
+          const info = status.components.find(item => item.id === id); if (!info) continue;
+          const li = document.createElement('li');
+          li.innerHTML = '<strong></strong><span class="state">En espera</span><div class="bar"><span></span></div>';
+          li.querySelector('strong').textContent = info.title;
+          items.append(li); rows.set(id, li);
+        }
+        const gb = b => (b / 1e9).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' GB';
+        window.vsComponents.onProgress(data => {
+          const row = rows.get(data.id); if (!row) return;
+          const state = row.querySelector('.state');
+          if (data.phase === 'download') { const pct = Math.round(data.received / data.total * 100); row.querySelector('.bar span').style.width = pct + '%'; state.textContent = `${gb(data.received)} / ${gb(data.total)}`; message.textContent = 'Descargando…'; }
+          if (data.phase === 'extract') state.textContent = 'Descomprimiendo…';
+          if (data.phase === 'activate') state.textContent = 'Activando…';
+          if (data.phase === 'done') { row.classList.add('ok'); state.textContent = 'Instalado'; row.querySelector('.bar span').style.width = '100%'; }
+          if (data.phase === 'error') { row.classList.add('fail'); state.textContent = data.error; }
+        });
+        button.onclick = () => window.close();
+        try {
+          const result = await window.vsComponents.install(ids);
+          const failed = result.results.filter(item => !item.ok);
+          for (const item of failed) { const row = rows.get(item.id); if (row) { row.classList.add('fail'); row.querySelector('.state').textContent = item.error; } }
+          message.textContent = failed.length ? 'Algunos componentes no se han instalado. Puedes reintentarlo desde la app.' : 'Todo listo.';
+          avatar.src = failed.length ? '../assets/voxi/aviso.webp' : '../assets/voxi/exito.webp';
+        } catch (error) {
+          message.textContent = error.message + ' · Podrás instalarlos desde Configuración → Componentes.';
+          avatar.src = '../assets/voxi/error.webp';
+        }
+        button.textContent = 'Cerrar';
+      })();
+    </script>
+  </body>
+</html>

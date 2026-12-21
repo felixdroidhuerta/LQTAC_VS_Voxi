@@ -41,3 +41,30 @@ contextBridge.exposeInMainWorld('voiceStudio', Object.freeze({
   getProjectAudioInfo: relativePath => ipcRenderer.invoke('project:audioInfo', relativePath),
   revealOutput: filePath => ipcRenderer.invoke('voice:revealOutput', filePath)
 }));
+
+const subscribe = channel => listener => { const fn = (_event, data) => listener(data); ipcRenderer.on(channel, fn); return () => ipcRenderer.removeListener(channel, fn); };
+
+contextBridge.exposeInMainWorld('voxi', Object.freeze({
+  status: () => ipcRenderer.invoke('voxi:status'),
+  start: () => ipcRenderer.invoke('voxi:start'),
+  stop: () => ipcRenderer.invoke('voxi:stop'),
+  send: payload => ipcRenderer.invoke('voxi:send', payload),
+  confirm: payload => ipcRenderer.invoke('voxi:confirm', payload),
+  reset: () => ipcRenderer.invoke('voxi:reset'),
+  saveSettings: patch => ipcRenderer.invoke('voxi:saveSettings', patch),
+  servers: () => ipcRenderer.invoke('voxi:servers'),
+  saveServers: text => ipcRenderer.invoke('voxi:saveServers', text),
+  importClaudeServers: text => ipcRenderer.invoke('voxi:importClaudeServers', text),
+  speak: text => ipcRenderer.invoke('voxi:speak', text),
+  onEvent: subscribe('voxi:event')
+}));
+
+contextBridge.exposeInMainWorld('vsComponents', Object.freeze({
+  status: () => ipcRenderer.invoke('components:status'),
+  check: () => ipcRenderer.invoke('components:check'),
+  install: ids => ipcRenderer.invoke('components:install', ids),
+  cancel: () => ipcRenderer.invoke('components:cancel'),
+  uninstall: id => ipcRenderer.invoke('components:uninstall', id),
+  revealRoot: () => ipcRenderer.invoke('components:revealRoot'),
+  onProgress: subscribe('components:progress')
+}));

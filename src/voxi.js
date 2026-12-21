@@ -1,0 +1,221 @@
+// Panel de Voxi. El modelo y las herramientas viven en el proceso principal (core/voxi-service.cjs);
+// aquí solo se muestra la conversación y se pide permiso antes de cualquier acción que cree o cambie archivos.
+(() => {
+  if (!window.voxi) return;
+  const SPRITES = ['idle', 'escuchando', 'pensando', 'procesando', 'hablando', 'exito', 'aviso', 'error', 'durmiendo'];
+  const LABELS = { idle: 'Listo para ayudarte', escuchando: 'Te escucho…', pensando: 'Pensando…', procesando: 'Trabajando…', hablando: 'Voxi', exito: '¡Hecho!', aviso: 'Necesito tu permiso', error: 'Algo ha fallado', durmiendo: 'Dormido' };
+  for (const name of SPRITES) { const image = new Image(); image.src = `../assets/voxi/${name}.webp`; }
+
+  const panel = document.createElement('section');
+  panel.id = 'voxi-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Asistente Voxi');
+  panel.innerHTML = `<header><div class="voxi-avatar bob" role="img" aria-label="Voxi"><img alt="" src="../assets/voxi/idle.webp"><img alt="" class="next" src="../assets/voxi/idle.webp"></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><form id="voxi-form"><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form>`;
+  document.body.append(panel);
+  const q = selector => panel.querySelector(selector);
+  const log = q('#voxi-log'), input = q('#voxi-input'), form = q('#voxi-form'), stateLine = q('#voxi-state'), avatar = q('.voxi-avatar');
+  const [front, back] = avatar.querySelectorAll('img');
+  const player = new Audio();
+  let status = null, sprite = 'idle', settleTimer = null, greeted = false, working = false;
+
+  // ---------- Avatar ----------
+  function setSprite(name, label, { settle } = {}) {
+    clearTimeout(settleTimer);
+    if (name !== sprite) {
+      back.src = `../assets/voxi/${name}.webp`;
+      back.classList.remove('next'); front.classList.add('next');
+      setTimeout(() => { front.src = back.src; front.classList.remove('next'); back.classList.add('next'); }, 260);
+      sprite = name;
+    }
+    avatar.classList.toggle('busy', ['pensando', 'procesando'].includes(name));
+    avatar.classList.toggle('bob', !['durmiendo', 'error'].includes(name));
+    stateLine.textContent = label || LABELS[name];
+    if (settle) settleTimer = setTimeout(() => setSprite(restingSprite()), settle);
+  }
+  const restingSprite = () => !status?.installed ? 'durmiendo' : 'idle';
+  document.querySelectorAll('.voxi-top-button img, .voxi-nav img').forEach(img => { img.dataset.voxiMini = '1'; });
+
+  // ---------- Mensajes ----------
+  const scroll = () => { log.scrollTop = log.scrollHeight; };
+  function bubble(kind, text) { const node = document.createElement('div'); node.className = 'msg ' + kind; node.textContent = text; log.append(node); scroll(); return node; }
+  function note(text) { const node = document.createElement('div'); node.className = 'note'; node.textContent = text; log.append(node); scroll(); }
+  function chips(items) {
+    const box = document.createElement('div'); box.className = 'voxi-chips';
+    for (const text of items) { const button = document.createElement('button'); button.type = 'button'; button.textContent = text; button.onclick = () => { input.value = text; form.requestSubmit(); }; box.append(button); }
+    log.append(box); scroll();
+  }
+  const toolRows = new Map();
+  function toolStart(data) { const row = document.createElement('div'); row.className = 'tool run'; row.textContent = data.title; log.append(row); toolRows.set(data.name, row); scroll(); setSprite('procesando', `Usando: ${data.title}`); }
+  function toolEnd(data) {
+    const row = toolRows.get(data.name) || (() => { const r = document.createElement('div'); log.append(r); return r; })();
+    toolRows.delete(data.name);
+    row.className = 'tool ' + (data.ok ? 'ok' : 'fail');
+    row.textContent = data.ok ? data.title : `${data.title}: ${data.error}`;
+    if (data.audio) audioCard(data.audio, data.title);
+    setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado');
+    scroll();
+  }
+  function audioCard(audio, title) {
+    const box = document.createElement('div'); box.className = 'voxi-audio';
+    const name = document.createElement('span'); name.textContent = audio.path.split(/[\\/]/).pop(); name.title = audio.path;
+    const element = document.createElement('audio'); element.controls = true; element.preload = 'none'; element.src = audio.url;
+    const row = document.createElement('div'); row.className = 'row';
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'secondary-button small'; open.textContent = 'Abrir en el editor';
+    open.onclick = async () => {
+      try {
+        await loadAudioInEditor(audio.path, audio.url, 'Audio de Voxi');
+        addAudioTake({ path: audio.path }, { name: `Voxi · ${title}`.slice(0, 60), tts: { mode: 'Voxi', text: title } });
+        focusEditor('effects');
+        setStatus('Audio de Voxi cargado como nueva toma.');
+      } catch (error) { setStatus(error.message); }
+    };
+    const reveal = document.createElement('button'); reveal.type = 'button'; reveal.className = 'secondary-button small'; reveal.textContent = 'Mostrar archivo';
+    reveal.onclick = () => window.voiceStudio.revealOutput(audio.path).catch(error => setStatus(error.message));
+    row.append(open, reveal);
+    box.append(name, element, row); log.append(box); scroll();
+  }
+  function pendingCard(pending) {
+    const card = document.createElement('div'); card.className = 'voxi-card' + (pending.destructive ? ' destructive' : '');
+    const text = document.createElement('p'); text.textContent = pending.summary;
+    const detail = document.createElement('small'); detail.textContent = pending.external ? `Herramienta del servidor MCP «${pending.external}».` : 'Se creará un archivo nuevo; no se toca nada de lo que ya tienes.';
+    const row = document.createElement('div'); row.className = 'row';
+    const remember = document.createElement('label');
+    if (!pending.destructive) { remember.innerHTML = '<input type="checkbox"> No preguntar más en esta conversación'; }
+    const no = document.createElement('button'); no.type = 'button'; no.className = 'secondary-button small'; no.textContent = 'No';
+    const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'primary-button small'; yes.textContent = 'Hacer';
+    const answer = approve => {
+      yes.disabled = no.disabled = true;
+      // La tarjeta se queda como registro de una línea de lo que se autorizó.
+      card.replaceWith(Object.assign(document.createElement('div'), { className: 'tool ' + (approve ? 'ok' : 'fail'), textContent: (approve ? 'Autorizado: ' : 'Rechazado: ') + pending.summary }));
+      run(() => window.voxi.confirm({ id: pending.id, approve, remember: !!remember.querySelector('input')?.checked }), approve ? 'procesando' : 'pensando');
+    };
+    yes.onclick = () => answer(true); no.onclick = () => answer(false);
+    row.append(remember, no, yes); card.append(text, detail, row); log.append(card); scroll();
+    setSprite('aviso');
+    yes.focus();
+  }
+  function installCard() {
+    const box = document.createElement('div'); box.className = 'voxi-install';
+    box.innerHTML = '<strong>Mi cerebro todavía no está instalado</strong><span>Es un componente opcional de unos 1,3 GB que funciona sin conexión. Mientras tanto puedes usar todas las herramientas desde los menús.</span>';
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'primary-button small'; button.textContent = 'Ir a Componentes';
+    button.onclick = () => { showScreen('settings'); document.querySelector('#components-panel')?.scrollIntoView({ behavior: 'smooth' }); };
+    box.append(button); log.append(box); scroll();
+  }
+
+  // ---------- Conversación ----------
+  async function speak(text) {
+    if (!status?.settings?.speak || !text) return;
+    try {
+      const result = await window.voxi.speak(text);
+      if (!result) return;
+      player.src = result.url; setSprite('hablando', 'Hablando…');
+      await player.play();
+    } catch (_) { /* La voz es opcional: si Edge no responde, queda el texto. */ }
+  }
+  player.addEventListener('ended', () => setSprite(restingSprite()));
+
+  function setWorking(value) { working = value; input.disabled = value; form.querySelector('button').disabled = value; }
+  async function run(task, sprite = 'pensando') {
+    setWorking(true); setSprite(sprite);
+    try {
+      const result = await task();
+      for (const warning of result.warnings || []) note('Servidor MCP no disponible: ' + warning);
+      if (result.pending) { pendingCard(result.pending); return; }
+      if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: 2600 }); speak(result.reply); }
+    } catch (error) {
+      bubble('bot error', error.message);
+      setSprite('error', 'Algo ha fallado', { settle: 5000 });
+      if (/no está instalada/.test(error.message)) installCard();
+    } finally {
+      await refreshStatus();
+      setWorking(!!status?.paused);
+      if (!status?.paused) input.focus();
+    }
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const text = input.value.trim(); if (!text || working) return;
+    input.value = ''; bubble('user', text);
+    const context = { audioPath: typeof currentAudioPath === 'string' ? currentAudioPath : null, screen: typeof currentScreen === 'string' ? currentScreen : null, project: document.querySelector('#project-name-input')?.value || null };
+    run(() => window.voxi.send({ text, context }));
+  });
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); } });
+  input.addEventListener('input', () => { if (!working && status?.installed) setSprite(input.value ? 'escuchando' : 'idle'); });
+
+  window.voxi.onEvent(data => {
+    if (data.type === 'tool-start') toolStart(data);
+    else if (data.type === 'tool-end') toolEnd(data);
+    else if (data.type === 'state') {
+      if (data.state === 'thinking') setSprite('pensando');
+      else if (data.state === 'starting') setSprite('procesando', 'Despertando… (la primera vez tarda un poco)');
+      else if (data.state === 'waiting') setSprite('aviso');
+    }
+  });
+
+  async function refreshStatus() {
+    try { status = await window.voxi.status(); } catch (_) { status = null; }
+    q('#voxi-speak').classList.toggle('on', !!status?.settings?.speak);
+    q('#voxi-speak').textContent = status?.settings?.speak ? '🔊' : '🔈';
+    return status;
+  }
+  window.refreshVoxiStatus = async () => { await refreshStatus(); if (!working) setSprite(restingSprite()); };
+
+  async function open() {
+    panel.classList.add('open');
+    await refreshStatus();
+    if (!greeted) {
+      greeted = true;
+      if (!status?.installed) {
+        setSprite('durmiendo');
+        bubble('bot', '¡Hola! Soy Voxi. Puedo generar voces, convertir y editar audio o transcribir por ti, pero primero necesito mi componente de IA.');
+        installCard();
+      } else {
+        setSprite('idle');
+        bubble('bot', '¡Hola! Soy Voxi. Dime qué quieres hacer con tu voz o tu audio.');
+        chips(['Dime qué voces en español hay', 'Genera una prueba con Elvira: «Hola, soy Voxi»', 'Convierte el audio activo a WAV 16 kHz', 'Transcribe el audio activo']);
+      }
+    } else setSprite(working ? sprite : restingSprite());
+    if (!working) input.focus();
+  }
+  function close() { panel.classList.remove('open'); player.pause(); }
+  window.openVoxi = open;
+  document.querySelector('#voxi-open')?.addEventListener('click', () => panel.classList.contains('open') ? close() : open());
+  document.querySelector('#voxi-nav')?.addEventListener('click', open);
+  q('#voxi-close').onclick = close;
+  q('#voxi-new').onclick = async () => { await window.voxi.reset(); log.replaceChildren(); greeted = false; setWorking(false); open(); };
+  q('#voxi-speak').onclick = async () => { await window.voxi.saveSettings({ speak: !status?.settings?.speak }); await refreshStatus(); note(status.settings.speak ? 'Leeré mis respuestas en voz alta.' : 'Dejo de leer en voz alta.'); };
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && panel.classList.contains('open') && !document.querySelector('dialog[open]')) close(); });
+  window.voxiScreenChanged = () => {};
+
+  // Arrastrar el panel por la cabecera.
+  const header = q('header'); let drag = null;
+  header.addEventListener('pointerdown', event => { if (event.target.closest('button')) return; const rect = panel.getBoundingClientRect(); drag = { x: event.clientX - rect.left, y: event.clientY - rect.top }; header.setPointerCapture(event.pointerId); });
+  header.addEventListener('pointermove', event => {
+    if (!drag) return;
+    const left = Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, event.clientX - drag.x));
+    const top = Math.max(8, Math.min(innerHeight - 80, event.clientY - drag.y));
+    Object.assign(panel.style, { left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto' });
+  });
+  header.addEventListener('pointerup', () => { drag = null; });
+
+  // ---------- Servidores MCP externos ----------
+  const dialog = document.createElement('dialog'); dialog.className = 'voxi-servers-dialog';
+  dialog.innerHTML = `<div class="panel-heading"><div><span class="step-badge gold">MCP</span><h3>Servidores MCP de Voxi</h3></div></div><p>Voxi ya tiene todas las herramientas de VS Voxi. Aquí puedes darle otras, por ejemplo las de Cinema Studio. Usa el mismo formato que Claude (<code>mcpServers</code> con <code>command</code>, <code>args</code> y <code>env</code>). Voxi pedirá permiso antes de usar cualquier herramienta de estos servidores que no sea solo de lectura.</p><textarea spellcheck="false"></textarea><p class="voxi-servers-message" role="status"></p><div class="row"><button type="button" class="secondary-button" data-import title="Añade los servidores que ya tienes registrados en Claude Code (~/.claude.json)">Copiar los de Claude Code</button><button type="button" class="secondary-button" data-close>Cerrar</button><button type="button" class="primary-button" data-save>Guardar</button></div>`;
+  document.body.append(dialog);
+  const area = dialog.querySelector('textarea'), message = dialog.querySelector('.voxi-servers-message');
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  dialog.querySelector('[data-import]').onclick = async () => {
+    try { const result = await window.voxi.importClaudeServers(area.value); area.value = result.text; message.textContent = result.added.length ? `Añadidos: ${result.added.join(', ')}. Revisa y pulsa Guardar.` : 'No hay servidores nuevos en Claude Code.'; }
+    catch (error) { message.textContent = error.message; }
+  };
+  dialog.querySelector('[data-save]').onclick = async () => {
+    try { const result = await window.voxi.saveServers(area.value); message.textContent = result.servers.length ? `Guardado. Voxi conectará con: ${result.servers.join(', ')}.` : 'Guardado. Voxi usará solo las herramientas de VS Voxi.'; }
+    catch (error) { message.textContent = error.message; }
+  };
+  document.querySelector('#settings-voxi-servers')?.addEventListener('click', async () => {
+    message.textContent = '';
+    area.value = await window.voxi.servers();
+    dialog.showModal();
+  });
+
+  refreshStatus().then(() => setSprite(restingSprite()));
+})();

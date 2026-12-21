@@ -4,7 +4,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 
-const NAME = 'voice-studio';
+const NAME = 'vs-voxi';
 const SERVER = path.join(__dirname, 'server.cjs');
 const toml = value => /['\r\n]/.test(value) ? JSON.stringify(value) : `'${value}'`;
 const quote = value => /[\s"&|<>^]/.test(value) ? '"' + value.replace(/"/g, '\\"') + '"' : value;
@@ -55,8 +55,8 @@ async function status(command) {
 }
 async function writeSafely(file, text) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  if (fs.existsSync(file)) await fsp.copyFile(file, file + '.bak-voicestudio');
-  const temporary = file + '.tmp-voicestudio';
+  if (fs.existsSync(file)) await fsp.copyFile(file, file + '.bak-vsvoxi');
+  const temporary = file + '.tmp-vsvoxi';
   await fsp.writeFile(temporary, text); await fsp.rename(temporary, file);
 }
 async function install(target, command) {

@@ -1,15 +1,22 @@
 {
-  "name": "lqtac-voice-studio-electron",
-  "version": "0.1.1",
+  "name": "vs-voxi",
+  "productName": "VS Voxi",
+  "version": "1.0.0",
   "private": true,
-  "description": "LQTAC Voice Studio sobre Electron con motores Python reutilizados",
+  "description": "VS Voxi: Voice Studio by LQTAC con el asistente Voxi (IA local con herramientas MCP)",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "mcp": "node mcp/server.cjs"
+    "mcp": "node mcp/server.cjs",
+    "test": "node --test test/*.test.cjs",
+    "build": "node build/build-app.cjs",
+    "build:ui": "node build/build-app.cjs --no-engine",
+    "build:installer": "powershell -ExecutionPolicy Bypass -File build/build-installer.ps1",
+    "manual": "electron build-manual.cjs"
   },
   "devDependencies": {
-    "electron": "^38.2.0"
+    "electron": "^38.2.0",
+    "rcedit": "^4.0.1"
   }
 }

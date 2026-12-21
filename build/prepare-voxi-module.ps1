@@ -25,8 +25,8 @@ if ($FromQbit) {
 } else {
   if (!$Model -or !(Test-Path -LiteralPath $Model)) { throw 'Indica -FromQbit o un modelo GGUF con -Model.' }
   if (!$LlamaZip) {
-    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest' -Headers @{ 'User-Agent' = 'VS-Voxi' }
-    $asset = $release.assets | Where-Object { $_.name -match 'bin-win-cpu-x64\.zip$' } | Select-Object -First 1
+    $releases = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20' -Headers @{ 'User-Agent' = 'VS-Voxi' }
+    $asset = $releases.assets | Where-Object { $_.name -match '^llama-b\d+-bin-win-cpu-x64\.zip$' } | Select-Object -First 1
     if (!$asset) { throw 'No se encuentra la versión CPU x64 de llama.cpp en GitHub.' }
     $LlamaZip = Join-Path $env:TEMP $asset.name
     Write-Host "Descargando $($asset.name)…"

@@ -137,3 +137,5 @@ Write-Host ''
 Write-Host "Listo: $OutputDirectory" -ForegroundColor Green
 Write-Host 'Publícalo (con GitHub CLI) así:'
 Write-Host "  gh release create components-v$Version --repo felixdroidhuerta/LQTAC_VS_Voxi --title ""Componentes $Version"" --notes ""Componentes opcionales de VS Voxi"" ""$OutputDirectory\*"""
+# robocopy devuelve 1 cuando copia archivos (éxito): que no cuente como error al terminar.
+exit 0

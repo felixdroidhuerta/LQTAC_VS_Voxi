@@ -27,7 +27,7 @@
 
 **Validación:** `cargo test` (22 pruebas, todas en verde en Linux) y `test/ui-smoke.sh` con la app real: audio activo reproducible, análisis por Voxi, permiso, conversión autorizada con su tarjeta de audio y botón de asistente con aviso. La coreografía se ha comprobado fotograma a fotograma.
 
-**Límites:** no se ha compilado ni ejecutado en Windows desde aquí (la acción **Windows** de GitHub lo hace). Edge, Azure y Matxa no se han probado contra los servicios reales porque el entorno de desarrollo no tenía acceso a ellos. Si Microsoft cambia la versión exigida, actualiza `CHROMIUM_FULL` en `tts.rs`. Voxi sigue sin probarse con el modelo real.
+**Límites:** no se ha compilado ni ejecutado en Windows desde aquí (la acción **Windows** de GitHub lo hace). Edge y Matxa se han probado contra los servicios reales desde Linux; Azure, solo hasta el rechazo de una clave falsa (401): falta generar con una clave válida. Edge exige desde octubre de 2026 el token `Sec-MS-GEC` v2 (`edge_token.rs`) con el prefijo `2-` en la versión. Si vuelve a responder 403, compara `edge_token.rs` y `CHROMIUM_FULL` (`tts.rs`) con la última versión de `edge-tts`. Voxi sigue sin probarse con el modelo real.
 
 ## 1.0.0 · 21/12/2026
 

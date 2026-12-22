@@ -2,14 +2,16 @@
 
 Cómo publicar en GitHub los componentes opcionales de VS Voxi, para que el instalador y la aplicación puedan descargarlos. El ejemplo es la versión **2.0.1**, la primera con los cuatro.
 
-| Componente | Contenido | Se construye con |
-|---|---|---|
-| `qwen` | Qwen3-TTS con OpenVINO en CPU: voces y clonación, sin PyTorch | `build/build-qwen-openvino.ps1` |
-| `voxi` | llama.cpp y Qwen3-1.7B | `build/prepare-voxi-module.ps1` |
-| `stt` | Whisper.cpp y faster-whisper con el modelo small | `build/build-stt.ps1` |
-| `melo` | MeloTTS (seis idiomas) y OpenVoice V2, con PyTorch para CPU | `build/build-melo.ps1` |
+| Componente | Contenido | Descarga / instalado | Se construye con |
+|---|---|---|---|
+| `qwen` | Qwen3-TTS con OpenVINO en CPU: voces y clonación, sin PyTorch | 2,7 / 3,3 GB | `build/build-qwen-openvino.ps1` |
+| `voxi` | llama.cpp y Qwen3-1.7B | 1,8 / 1,9 GB | `build/prepare-voxi-module.ps1` |
+| `stt` | Whisper.cpp y faster-whisper con el modelo small | 1,0 / 1,1 GB | `build/build-stt.ps1` |
+| `melo` | MeloTTS (seis idiomas) y OpenVoice V2, con PyTorch para CPU | 4,5 / 6,0 GB | `build/build-melo.ps1` |
 
 `build/build-components.ps1` los empaqueta en ZIP por partes de 1 GB y escribe `components.json`, con el tamaño y el SHA-256 de cada parte.
+
+Mientras se instala MeloTTS hacen falta unos 11 GB libres: el ZIP y los archivos descomprimidos ocupan sitio a la vez.
 
 ## Qué Release usan la app y el instalador
 

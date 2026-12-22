@@ -16,7 +16,7 @@ const CANCELLED = 'cancelado';
 /** Componentes opcionales: los mismos que el catálogo de VS Voxi (src-tauri/src/components.rs). */
 const MODULES = [
   { id: 'qwen', title: 'Clonación de voz y voces Qwen3', text: 'Voces Qwen3 y clonación con OpenVINO en el procesador, sin tarjeta gráfica. Lo necesita el Clonador de voz.', bytes: 3e9 },
-  { id: 'melo', title: 'MeloTTS y OpenVoice V2', text: 'Más voces locales y clonación con OpenVoice.', bytes: 3.5e9 },
+  { id: 'melo', title: 'MeloTTS y OpenVoice V2', text: 'Más voces locales y clonación con OpenVoice.', bytes: 4.5e9 },
   { id: 'stt', title: 'Transcripción (STT)', text: 'Whisper.cpp y faster-whisper para pasar audio a texto sin conexión.', bytes: 1e9 },
   { id: 'voxi', title: 'Mi cerebro: la IA de Voxi', text: 'Un modelo pequeño para que charles conmigo por escrito, sin conexión.', bytes: 1.9e9 },
 ];

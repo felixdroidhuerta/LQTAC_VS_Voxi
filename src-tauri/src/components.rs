@@ -18,7 +18,7 @@ const ALLOWED_PREFIXES: [&str; 10] = ["engine/runtime/.venv_", "engine/runtime/h
 pub struct Entry { pub id: &'static str, pub title: &'static str, pub description: &'static str, pub check: &'static str, pub approx: &'static str }
 pub const CATALOG: [Entry; 4] = [
     Entry { id: "qwen", title: "Qwen3 TTS y clonación de voz", description: "Motor local Qwen3-TTS (voces y estilos) y clonador Qwen3 Base con OpenVINO en CPU. Necesario para el Clonador.", check: "engine/app/qwen_local_generate.py", approx: "3 GB" },
-    Entry { id: "melo", title: "MeloTTS y OpenVoice V2", description: "Voces locales MeloTTS y clonación OpenVoice V2.", check: "engine/app/melo_local_generate.py", approx: "3,5 GB" },
+    Entry { id: "melo", title: "MeloTTS y OpenVoice V2", description: "Voces locales MeloTTS y clonación OpenVoice V2.", check: "engine/app/melo_local_generate.py", approx: "4,5 GB" },
     Entry { id: "stt", title: "Transcripción local (STT)", description: "Whisper.cpp y faster-whisper con el modelo small.", check: "data/stt/bin", approx: "1 GB" },
     Entry { id: "voxi", title: "IA de Voxi", description: "llama.cpp y Qwen3-1.7B para hablar con Voxi por escrito, sin conexión.", check: "voxi/voxi.json", approx: "1,9 GB" },
 ];

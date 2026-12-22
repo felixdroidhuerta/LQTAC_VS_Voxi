@@ -11,6 +11,7 @@
 | `src-tauri/src/api.rs` | Todas las operaciones de la interfaz (`voice:*`, `audio:*`, `stt:*`, `clone:*`, `project:*`, `mcp:*`, `voxi:*`, `components:*`), con diálogos y eventos. |
 | `src-tauri/src/paths.rs` | Carpetas (instalado, desarrollo) y `repair_venv_homes`. |
 | `src-tauri/src/audio.rs` | FFmpeg: análisis de onda, recortes y FX, fusión, división, perfiles de conversión y paquetes, IDTAG, exportación, velocidad y tono (sustituye a SoX). |
+| `src-tauri/src/edge_token.rs` | Token `Sec-MS-GEC` v2 de Edge, copiado de msedge-tts (MIT). |
 | `src-tauri/src/tts.rs` | Edge (WebSocket con Sec-MS-GEC), Azure (REST), Matxa (Gradio HTTP), Qwen/Melo/OpenVoice (scripts de sus componentes), perfiles de clonación (`data/voices`), catálogo y estado. |
 | `src-tauri/src/stt.rs` | Whisper.cpp y faster-whisper (ejecutables), SRT y exportación TXT/DOCX. |
 | `src-tauri/src/projects.rs` | Proyectos `.tacvs` con caché de resúmenes y rutas confinadas a `data/projects`. |

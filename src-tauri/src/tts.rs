@@ -1,11 +1,11 @@
 //! Generación de voz. Edge (WebSocket propio), Azure (REST) y Matxa (API de Gradio) son nativos en Rust;
 //! Qwen, MeloTTS y la clonación siguen usando sus motores locales (componentes opcionales con su Python).
 use crate::audio::{self, path_str};
+use crate::edge_token;
 use crate::paths::Layout;
 use crate::util::{err, file_size, now_ms, output_file, run, safe_name, tail, R};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
@@ -30,22 +30,12 @@ fn signed(v: &Value, key: &str, unit: &str) -> String {
 
 // ================= Edge TTS =================
 const TRUSTED_TOKEN: &str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+/// El servicio exige el prefijo «2-» en Sec-MS-GEC-Version junto con el token v2 de `edge_token.rs`.
 const CHROMIUM_FULL: &str = "143.0.3650.75";
 const CHROMIUM_MAJOR: &str = "143";
 const WSS: &str = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
 const VOICES: &str = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list";
 
-/// Token Sec-MS-GEC que exige el servicio de lectura de Edge (ventanas de 5 minutos).
-pub fn sec_ms_gec(unix_secs: u64) -> String {
-    let mut ticks = unix_secs + 11_644_473_600;
-    ticks -= ticks % 300;
-    let ticks = (ticks as u128) * 10_000_000;
-    let digest = Sha256::digest(format!("{ticks}{TRUSTED_TOKEN}").as_bytes());
-    hex::encode_upper(digest)
-}
-fn gec_now() -> String {
-    sec_ms_gec(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
-}
 fn edge_user_agent() -> String {
     format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CHROMIUM_MAJOR}.0.0.0 Safari/537.36 Edg/{CHROMIUM_MAJOR}.0.0.0")
 }
@@ -88,7 +78,7 @@ pub fn split_text(text: &str, max: usize) -> Vec<String> {
 
 async fn edge_chunk(text: &str, voice: &str, rate: &str, pitch: &str) -> R<Vec<u8>> {
     let connection = uuid::Uuid::new_v4().simple().to_string();
-    let url = format!("{WSS}?TrustedClientToken={TRUSTED_TOKEN}&ConnectionId={connection}&Sec-MS-GEC={}&Sec-MS-GEC-Version=1-{CHROMIUM_FULL}", gec_now());
+    let url = format!("{WSS}?TrustedClientToken={TRUSTED_TOKEN}&ConnectionId={connection}&Sec-MS-GEC={}&Sec-MS-GEC-Version=2-{CHROMIUM_FULL}", edge_token::generate_sec_ms_gec());
     let mut request = url.into_client_request().map_err(|e| e.to_string())?;
     let h = request.headers_mut();
     for (k, v) in [("Pragma", "no-cache".to_string()), ("Cache-Control", "no-cache".to_string()), ("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold".to_string()), ("User-Agent", edge_user_agent()), ("Accept-Encoding", "gzip, deflate, br".to_string()), ("Accept-Language", "en-US,en;q=0.9".to_string()), ("Cookie", format!("muid={};", muid()))] {
@@ -104,10 +94,11 @@ async fn edge_chunk(text: &str, voice: &str, rate: &str, pitch: &str) -> R<Vec<u
     let request_id = uuid::Uuid::new_v4().simple().to_string();
     ws.send(Message::Text(format!("X-RequestId:{request_id}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:{date}Z\r\nPath:ssml\r\n\r\n{ssml}"))).await.map_err(|e| e.to_string())?;
     let mut audio = Vec::new();
+    let mut finished = false;
     loop {
         let next = tokio::time::timeout(std::time::Duration::from_secs(60), ws.next()).await.map_err(|_| "Edge TTS dejó de responder.".to_string())?;
         match next {
-            Some(Ok(Message::Text(t))) if t.contains("Path:turn.end") => break,
+            Some(Ok(Message::Text(t))) if t.contains("Path:turn.end") => { finished = true; break; }
             Some(Ok(Message::Binary(data))) if data.len() >= 2 => {
                 let header_len = u16::from_be_bytes([data[0], data[1]]) as usize;
                 if data.len() < 2 + header_len { continue; }
@@ -120,6 +111,7 @@ async fn edge_chunk(text: &str, voice: &str, rate: &str, pitch: &str) -> R<Vec<u
         }
     }
     let _ = ws.close(None).await;
+    if !finished { return err("Edge TTS cortó la conexión antes de terminar el audio. Vuelve a intentarlo."); }
     if audio.is_empty() { return err("Edge TTS no devolvió audio. Comprueba la voz y la conexión."); }
     Ok(audio)
 }
@@ -145,7 +137,7 @@ pub async fn edge_generate(layout: &Layout, msg: &Value) -> R<Value> {
 }
 
 pub async fn edge_voices(http: &reqwest::Client) -> R<Vec<Value>> {
-    let url = format!("{VOICES}?trustedclienttoken={TRUSTED_TOKEN}&Sec-MS-GEC={}&Sec-MS-GEC-Version=1-{CHROMIUM_FULL}", gec_now());
+    let url = format!("{VOICES}?trustedclienttoken={TRUSTED_TOKEN}&Sec-MS-GEC={}&Sec-MS-GEC-Version=2-{CHROMIUM_FULL}", edge_token::generate_sec_ms_gec());
     let response = http.get(url).header("User-Agent", edge_user_agent()).header("Authority", "speech.platform.bing.com").send().await.map_err(|e| format!("No se pudo consultar las voces de Edge: {e}"))?;
     if !response.status().is_success() { return err(format!("Edge respondió {} al pedir las voces.", response.status())); }
     let list: Vec<Value> = response.json().await.map_err(|e| e.to_string())?;
@@ -178,26 +170,36 @@ pub async fn azure_generate(layout: &Layout, http: &reqwest::Client, msg: &Value
 
 // ================= Matxa (Gradio en Hugging Face) =================
 const MATXA_SPACE: &str = "https://projecte-aina-matxa-alvocat-tts-ca.hf.space";
-async fn gradio_call(http: &reqwest::Client, api: &str, data: Value) -> R<Value> {
-    let mut last = String::new();
-    for prefix in ["/gradio_api/call", "/call"] {
-        let started = http.post(format!("{MATXA_SPACE}{prefix}/{api}")).json(&json!({ "data": data })).send().await;
-        let Ok(started) = started else { last = "Matxa no responde (¿hay conexión?).".into(); continue };
-        if !started.status().is_success() { last = format!("Matxa respondió {}", started.status()); continue; }
-        let event: Value = started.json().await.map_err(|e| e.to_string())?;
-        let id = event["event_id"].as_str().ok_or("Matxa no devolvió un trabajo.")?.to_string();
-        let body = http.get(format!("{MATXA_SPACE}{prefix}/{api}/{id}")).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
-        let mut event_name = "";
-        for line in body.lines() {
-            if let Some(name) = line.strip_prefix("event:") { event_name = name.trim(); }
-            if let Some(payload) = line.strip_prefix("data:") {
-                if event_name == "complete" { return serde_json::from_str(payload.trim()).map_err(|e| e.to_string()); }
-                if event_name == "error" { return err(format!("Matxa devolvió un error: {}", payload.trim())); }
-            }
-        }
-        last = "Matxa no terminó la generación.".into();
+const MATXA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+/// Sesión con la cola de Gradio. El Space recuerda por sesión las voces del acento elegido con `rs_change`:
+/// sin una sesión común, `predict` solo acepta las voces del acento inicial (balear).
+struct MatxaSession { base: String, session: String, functions: std::collections::HashMap<String, i64> }
+impl MatxaSession {
+    async fn open(http: &reqwest::Client) -> R<MatxaSession> {
+        let response = http.get(format!("{MATXA_SPACE}/config")).timeout(MATXA_TIMEOUT).send().await.map_err(|_| "Matxa no responde (¿hay conexión?).".to_string())?;
+        if !response.status().is_success() { return err(format!("Matxa respondió {}", response.status())); }
+        let config: Value = response.json().await.map_err(|e| e.to_string())?;
+        let functions = config["dependencies"].as_array().into_iter().flatten().filter_map(|d| Some((d["api_name"].as_str()?.to_string(), d["id"].as_i64()?))).collect();
+        // Gradio 5 cuelga su API de /gradio_api; Gradio 4 no tiene prefijo.
+        let base = format!("{MATXA_SPACE}{}", config["api_prefix"].as_str().unwrap_or(""));
+        Ok(MatxaSession { base, session: uuid::Uuid::new_v4().simple().to_string(), functions })
     }
-    err(last)
+    async fn call(&self, http: &reqwest::Client, api: &str, data: Value) -> R<Value> {
+        let id = self.functions.get(api).ok_or(format!("Matxa ya no ofrece la función {api}."))?;
+        let joined = http.post(format!("{}/queue/join", self.base)).timeout(MATXA_TIMEOUT).json(&json!({ "data": data, "fn_index": id, "session_hash": self.session })).send().await.map_err(|e| format!("Matxa no responde: {e}"))?;
+        if !joined.status().is_success() { return err(format!("Matxa respondió {}", joined.status())); }
+        let body = http.get(format!("{}/queue/data?session_hash={}", self.base, self.session)).timeout(MATXA_TIMEOUT).send().await.map_err(|e| format!("Matxa no responde: {e}"))?.text().await.map_err(|e| format!("Matxa no terminó la generación: {e}"))?;
+        queue_result(&body)
+    }
+}
+/// Resultado de un trabajo en los eventos de la cola de Gradio.
+fn queue_result(body: &str) -> R<Value> {
+    for event in body.lines().filter_map(|l| l.strip_prefix("data:")).filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok()) {
+        if event["msg"] != "process_completed" { continue; }
+        if event["success"] == true { return Ok(event["output"]["data"].clone()); }
+        return err(format!("Matxa devolvió un error: {}", event["output"]["error"].as_str().unwrap_or("sin detalle")));
+    }
+    err("Matxa no terminó la generación.")
 }
 pub async fn matxa_generate(layout: &Layout, http: &reqwest::Client, msg: &Value) -> R<Value> {
     let text = s(msg, "text").ok_or("Escribe un texto antes de generar audio.")?;
@@ -207,14 +209,17 @@ pub async fn matxa_generate(layout: &Layout, http: &reqwest::Client, msg: &Value
     let speaker = s(msg, "voice").filter(|v| speakers.contains(&v.as_str())).unwrap_or_else(|| speakers[0].to_string());
     let temperature: f64 = s(msg, "temperature").and_then(|v| v.parse().ok()).unwrap_or(0.2);
     let length: f64 = s(msg, "length_scale").and_then(|v| v.parse().ok()).unwrap_or(0.89);
-    let _ = gradio_call(http, "rs_change", json!([accent])).await;
-    let result = gradio_call(http, "predict", json!([text, accent, speaker, temperature, length])).await?;
+    let session = MatxaSession::open(http).await?;
+    session.call(http, "rs_change", json!([accent])).await?;
+    let result = session.call(http, "predict", json!([text, accent, speaker, temperature, length])).await?;
     let file = result.get(0).cloned().unwrap_or(Value::Null);
     let url = file.get("url").and_then(Value::as_str).map(str::to_string)
-        .or_else(|| file.get("path").and_then(Value::as_str).map(|p| format!("{MATXA_SPACE}/gradio_api/file={p}")))
+        .or_else(|| file.get("path").and_then(Value::as_str).map(|p| format!("{}/file={p}", session.base)))
         .ok_or("Matxa no devolvió un audio.")?;
     if !url.starts_with(MATXA_SPACE) { return err("Matxa devolvió un enlace inesperado."); }
-    let bytes = http.get(&url).send().await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
+    let response = http.get(&url).send().await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() { return err(format!("Matxa respondió {} al descargar el audio.", response.status())); }
+    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
     let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| "matxa_render".into()), ".wav");
     std::fs::write(&output, &bytes).map_err(|e| e.to_string())?;
     let output = audio::adjust(layout, output, msg, "matxa_adjusted").await?;
@@ -517,11 +522,12 @@ pub fn status(layout: &Layout) -> Value {
 mod tests {
     use super::*;
     #[test]
-    fn token_gec_estable() {
-        // Mismo resultado dentro de la misma ventana de 5 minutos y distinto en la siguiente.
-        assert_eq!(sec_ms_gec(1_798_000_000), sec_ms_gec(1_798_000_100));
-        assert_ne!(sec_ms_gec(1_798_000_000), sec_ms_gec(1_798_000_400));
-        assert_eq!(sec_ms_gec(1_798_000_000).len(), 64);
+    fn cola_de_gradio() {
+        let ok = "data: {\"msg\":\"estimation\"}\n\ndata: {\"msg\":\"process_completed\",\"success\":true,\"output\":{\"data\":[{\"path\":\"/tmp/a.wav\"}]}}\n\n";
+        assert_eq!(queue_result(ok).unwrap()[0]["path"], "/tmp/a.wav");
+        let fallo = "data: {\"msg\":\"process_completed\",\"success\":false,\"output\":{\"error\":null}}\n\n";
+        assert_eq!(queue_result(fallo).unwrap_err(), "Matxa devolvió un error: sin detalle");
+        assert!(queue_result("data: {\"msg\":\"estimation\"}\n\n").is_err());
     }
     #[test]
     fn voz_y_textos() {

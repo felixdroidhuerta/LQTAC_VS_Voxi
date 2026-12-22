@@ -2,6 +2,7 @@
 pub mod api;
 pub mod audio;
 pub mod components;
+pub mod edge_token;
 pub mod engine;
 pub mod mcp_client;
 pub mod mcp_clients;

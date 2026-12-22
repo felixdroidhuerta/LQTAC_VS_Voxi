@@ -82,6 +82,8 @@ jobs:
         # Carpeta con tilde y espacio, como en muchos equipos: algunos motores nativos fallan con esas rutas.
         run: ./build/build-stt.ps1 -Output '${{ steps.version.outputs.work }}\Prueba Félix\stt' -Python311 '${{ steps.py311.outputs.python-path }}'
       - name: MeloTTS y OpenVoice V2
+        # Aunque falle STT, para ver en una sola ejecución los errores de los dos.
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./build/build-melo.ps1 -Output '${{ steps.version.outputs.work }}\Prueba Félix\melo'
       - name: Empaquetar

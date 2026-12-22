@@ -1,6 +1,8 @@
 # Prepara desde cero la transcripción local de VS Voxi: Whisper.cpp y faster-whisper con el modelo small.
 #
-#   build\build-stt.ps1 -Output <carpeta> [-Python311 <python.exe>] [-WhisperVersion v1.9.5]
+#   build\build-stt.ps1 -Output <carpeta> [-Python311 <python.exe>] [-WhisperVersion v1.9.2]
+#
+# Whisper.cpp v1.9.2 es la última versión estable que publica ejecutables: desde la 1.9.4 solo lleva código.
 #
 # Crea en <carpeta> la estructura que espera build-components.ps1 (-Stt <carpeta> -Only stt):
 #   bin\Release\whisper-cli.exe               Whisper.cpp oficial para CPU x64, con sus DLL
@@ -11,7 +13,7 @@
 param(
   [Parameter(Mandatory)][string]$Output,
   [string]$Python311 = 'py -3.11',
-  [string]$WhisperVersion = 'v1.9.5',
+  [string]$WhisperVersion = 'v1.9.2',
   [string]$GgmlRevision = '5359861c739e955e79d9a303bcbc70fb988958b1',
   [string]$FasterRevision = '536b0662742c02347bc0e980a01041f333bce120'
 )

@@ -54,6 +54,20 @@ def _use_bundled_models():
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 
+def _open_crf_models_in_memory():
+    """Abre los modelos de CRFSuite desde memoria: su lector no admite rutas con tildes.
+
+    Las rutas 8.3 no bastan, porque Windows puede tenerlas desactivadas en el disco.
+    """
+    import pycrfsuite
+
+    class Tagger(pycrfsuite.Tagger):
+        def open(self, name):
+            return self.open_inmemory(Path(name).read_bytes())
+
+    pycrfsuite.Tagger = Tagger
+
+
 def main():
     parser = argparse.ArgumentParser(description="Genera audio local con MeloTTS.")
     parser.add_argument("--text", required=True)
@@ -72,6 +86,7 @@ def main():
     os.environ["NLTK_DATA"] = str(nltk_data_dir)
     _use_windows_short_paths()
     _use_bundled_models()
+    _open_crf_models_in_memory()
     from melo.api import TTS
 
     language = LANGUAGE_CODES.get(args.language, args.language).upper()

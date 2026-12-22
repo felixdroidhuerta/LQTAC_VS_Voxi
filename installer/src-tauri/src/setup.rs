@@ -200,11 +200,34 @@ fn in_use(path: &Path) -> bool {
 }
 
 fn running(dir: &Path) -> bool {
-    in_use(&dir.join(EXE))
+    in_use(&dir.join(EXE)) || !open_programs(dir).is_empty()
+}
+
+/// Lo que está en marcha desde la carpeta de VS Voxi, sin contar el desinstalador que nos abrió.
+fn open_programs(dir: &Path) -> Vec<u32> {
+    let own = |exe: &Path| exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(UNINSTALLER));
+    crate::system::processes_in(dir).into_iter().filter(|(_, exe)| !own(exe)).map(|(pid, _)| pid).collect()
+}
+
+/// Cierra VS Voxi, también el servidor MCP que Claude y Codex dejan en segundo plano sin ventana.
+/// Devuelve si sigue en uso.
+fn close_programs(dir: &Path) -> bool {
+    // Solo una carpeta con VS Voxi dentro: nunca se cierran programas de otra carpeta.
+    if dir.join(EXE).is_file() {
+        for _ in 0..3 {
+            open_programs(dir).into_iter().for_each(crate::system::terminate);
+            // Windows tarda un instante en soltar el archivo.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            if !running(dir) {
+                return false;
+            }
+        }
+    }
+    running(dir)
 }
 
 fn busy_error() -> String {
-    "VS Voxi está abierto. Ciérralo, y también Claude o Codex si lo están usando, y vuelve a intentarlo".into()
+    "VS Voxi sigue en uso. Sal de Claude y de Codex si lo están usando, también del icono junto al reloj, y vuelve a intentarlo".into()
 }
 
 fn home() -> PathBuf {
@@ -477,6 +500,10 @@ fn uninstall(app: &AppHandle, dir: &Path, delete_data: bool) -> Result<(), Strin
     if dir.join(EXE).exists() {
         let _ = vs_voxi(dir, &format!("--mcp-unregister={}", MCP_TARGETS.join(","))).output();
     }
+    // Claude o Codex pueden haberlo arrancado otra vez entretanto.
+    if close_programs(dir) {
+        return Err(busy_error());
+    }
     // Solo lo que puso el instalador o creó VS Voxi junto a él, nunca la carpeta entera a ciegas.
     let mut gone: Vec<PathBuf> = [EXE, "tools", "docs", "build-info.json", "components", "engine", "voxi", "unins000.exe", "unins000.dat", "unins000.msg"]
         .iter()
@@ -582,9 +609,10 @@ fn writable(dir: String) -> bool {
     ok
 }
 
+/// La persona ha pulsado «Cerrar VS Voxi». Devuelve si sigue en uso.
 #[tauri::command]
-fn is_running(dir: String) -> bool {
-    running(Path::new(&dir))
+async fn close_running(dir: String) -> Result<bool, String> {
+    blocking(move || Ok(close_programs(Path::new(&dir)))).await
 }
 
 #[tauri::command]
@@ -710,7 +738,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            status, space, writable, is_running, pick_folder, install_app, connect_mcp, install_modules, cancel, open_app, uninstall_app, minimize, close, test_log, test_shot
+            status, space, writable, close_running, pick_folder, install_app, connect_mcp, install_modules, cancel, open_app, uninstall_app, minimize, close, test_log, test_shot
         ])
         .build(tauri::generate_context!())
         .expect("error al iniciar el instalador de VS Voxi")
@@ -755,6 +783,34 @@ mod tests {
             assert!(catalog.contains(&format!("check: \"{check}\"")), "la comprobación de {id} no coincide");
         }
         assert_eq!(catalog.matches("Entry { id:").count(), MODULES.len());
+    }
+
+    #[test]
+    fn cierra_solo_lo_que_esta_en_su_carpeta() {
+        let (ours, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // Un programa cualquiera que tarda un minuto hace de VS Voxi en segundo plano.
+        let (program, args): (PathBuf, &[&str]) = if cfg!(windows) {
+            (PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32").join("ping.exe"), &["-n", "60", "127.0.0.1"])
+        } else {
+            (fs::canonicalize("/bin/sleep").unwrap(), &["60"])
+        };
+        let start = |dir: &Path| {
+            let exe = dir.join(EXE);
+            fs::copy(&program, &exe).unwrap();
+            Command::new(exe).args(args).stdout(Stdio::null()).spawn().unwrap()
+        };
+        assert!(!running(ours.path()));
+        let (mut mine, mut foreign) = (start(ours.path()), start(other.path()));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(running(ours.path()));
+        // En Linux el proceso terminado sigue en la lista hasta que su padre lo recoge.
+        let waiter = std::thread::spawn(move || mine.wait().unwrap());
+        assert!(!close_programs(ours.path()), "sigue en uso");
+        assert!(!waiter.join().unwrap().success());
+        assert!(foreign.try_wait().unwrap().is_none(), "ha cerrado un programa de otra carpeta");
+        fs::remove_file(ours.path().join(EXE)).unwrap();
+        let _ = foreign.kill();
+        let _ = foreign.wait();
     }
 
     #[test]

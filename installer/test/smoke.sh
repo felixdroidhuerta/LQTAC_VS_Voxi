@@ -21,6 +21,8 @@ echo "--- codex"; cat "$home/.codex/config.toml"
 echo "--- claude"; cat "$home/.claude.json"; echo
 echo "--- claude desktop"; cat "$home/AppData/Claude/claude_desktop_config.json"; echo
 mkdir -p "$dir/data/projects"; echo prueba > "$dir/data/projects/mio.tacvs"
+sleep 120 | "$dir/VS Voxi.exe" --mcp >/dev/null 2>&1 &
+sleep 2
 xvfb-run -a -s "-screen 0 1280x800x24" timeout 200 "$dir/desinstalar.exe" --desinstalar "$dir" 2>&1 | grep -E '^\[instalador\]' | tee -a "$shots/log.txt" | { while read -r line; do case "$line" in *FIN*|*ERROR*) pkill -f desinstalar.exe; break;; esac; done; }
 echo "--- tras desinstalar"; find "$home/.local/share/Programs" 2>&1 | sed 's/^/   /'
 echo "--- codex"; cat "$home/.codex/config.toml"

@@ -95,7 +95,9 @@ def _open_crf_models_in_memory():
 
     class Tagger(pycrfsuite.Tagger):
         def open(self, name):
-            return self.open_inmemory(Path(name).read_bytes())
+            # CRFSuite no copia los datos: hay que conservarlos mientras se use el modelo.
+            self._model = Path(name).read_bytes()
+            return self.open_inmemory(self._model)
 
     pycrfsuite.Tagger = Tagger
 

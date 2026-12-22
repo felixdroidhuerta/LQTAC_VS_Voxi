@@ -25,6 +25,7 @@
           <button class="ghost-button" id="export-project-top" hidden>Exportar proyecto</button>
           <button class="ghost-button export-top-button" id="export-audio-top">Exportar audio</button>
           <button class="ghost-button" id="check-runtime">Comprobar runtime</button>
+          <div class="zoom-control" role="group" aria-label="Zoom de la ventana"><button class="ghost-button" id="zoom-out" title="Reducir (Ctrl −)" aria-label="Reducir">−</button><button class="ghost-button" id="zoom-reset" title="Volver al 100 % (Ctrl 0)">100 %</button><button class="ghost-button" id="zoom-in" title="Ampliar (Ctrl +)" aria-label="Ampliar">+</button></div>
         </div>
       </header>
 
@@ -183,6 +184,7 @@
             </div>
             <div class="editor-toolbar">
               <div class="tool-group">
+                <button class="secondary-button" id="open-audio" title="Abre un archivo de audio en el editor">Abrir audio</button>
                 <button class="secondary-button active-tool" id="cursor-tool" title="Cursor de posición">↖ Cursor</button>
                 <button class="secondary-button" id="select-tool" title="Arrastra para seleccionar">□ Seleccionar</button>
                 <button class="secondary-button" id="cut-tool" title="Arrastra para marcar un recorte">✂ Recortar</button>
@@ -190,7 +192,9 @@
               </div>
               <div class="tool-group">
                 <button class="secondary-button" id="add-cut">Añadir recorte</button>
-                <button class="secondary-button" id="split-audio" title="Divide en el cursor o al final de la selección">Dividir <kbd>S</kbd></button>
+                <button class="secondary-button" id="split-audio" title="Marca una división en el cursor o al final de la selección">Dividir aquí <kbd>S</kbd></button>
+                <button class="primary-button" id="make-parts" title="Guarda cada parte como una toma" hidden>Crear 2 partes</button>
+                <button class="secondary-button" id="clear-splits" hidden>Quitar divisiones</button>
                 <button class="secondary-button" id="undo-cut">Deshacer recorte</button>
                 <button class="secondary-button" id="clear-cuts">Limpiar recortes</button>
               </div>
@@ -199,9 +203,11 @@
             <div class="editor-info"><span id="selection-info">Sin selección</span><span id="cursor-info">Cursor: 00:00.000</span><span id="cuts-info">Sin recortes</span><span id="waveform-info">Sin audio cargado</span></div>
             <div class="editor-controls">
               <label class="editor-control">Volumen de edición<input id="edit-volume" type="range" min="-90" max="100" value="0" /><output id="edit-volume-value">+0%</output></label>
-              <button class="secondary-button" id="play-selection">▶ Reproducir selección</button>
+              <button class="secondary-button" id="play-toggle" title="Reproduce desde el cursor o la selección (barra espaciadora)">▶ Reproducir</button>
+              <button class="secondary-button" id="play-stop" title="Para y vuelve al principio">■ Parar</button>
               <button class="primary-button editor-apply" id="apply-edit">Aplicar edición y crear toma</button>
             </div>
+            <div class="takes-panel" id="takes-panel" hidden><h4>Tomas del proyecto</h4><div id="takes-list"></div></div>
             <div class="editor-tabs" role="tablist">
               <button class="editor-tab active" data-editor-tab="effects">FX / Efectos</button>
               <button class="editor-tab" data-editor-tab="fusion">Fusión</button>
@@ -218,7 +224,7 @@
                   <div class="fx-sliders">
                     <label>Intensidad <input id="fx-intensity" type="range" min="0" max="150" value="100" /><output id="fx-intensity-value">100%</output></label>
                     <label>Eco / retardo <input id="fx-echo-delay" type="range" min="0" max="1200" value="650" /><output id="fx-echo-delay-value">650ms</output></label>
-                    <label>Bitcrusher <input id="fx-bits" type="range" min="4" max="16" value="8" /><output id="fx-bits-value">8 bits</output></label>
+                    <label>Bitcrusher <input id="fx-bits" type="range" min="3" max="16" value="4" /><output id="fx-bits-value">4 bits</output></label>
                     <label>Brillo metálico <input id="fx-metal" type="range" min="-12" max="12" value="0" /><output id="fx-metal-value">+0dB</output></label>
                   </div>
                 </div>
@@ -240,13 +246,13 @@
                 <div class="panel-note" id="fx-summary">FX configurable: selecciona un preset o activa módulos y ajusta sus parámetros.</div>
               </section>
               <section class="editor-tab-panel" data-editor-panel="fusion">
-                <div class="utility-grid"><div><h4>Fusión / mezcla</h4><p>Une dos o más audios en el orden elegido.</p><button class="secondary-button" id="fusion-add">Añadir archivos</button><div id="fusion-files" class="file-list">No hay archivos seleccionados.</div></div><div><label>Nombre de salida<input id="fusion-name" value="audio_fusionado" /></label><label>Modo<select id="fusion-mode"><option value="concat">Uno detrás de otro</option><option value="mix">Mezcla simultánea</option></select></label><button class="primary-button" id="fusion-run">Fusionar audios</button></div></div>
+                <div class="utility-grid"><div><h4>Fusión / mezcla</h4><p>Une dos o más audios en el orden elegido.</p><button class="secondary-button" id="fusion-add">Añadir archivos</button><div id="fusion-files" class="file-list">No hay archivos seleccionados.</div></div><div><label>Nombre de salida<input id="fusion-name" value="audio_fusionado" /></label><label>Modo<select id="fusion-mode"><option value="concat">Uno detrás de otro</option><option value="mix">Mezcla simultánea</option><option value="stereo">Dos canales: primero a la izquierda, segundo a la derecha</option></select></label><button class="primary-button" id="fusion-run">Fusionar audios</button></div></div>
               </section>
               <section class="editor-tab-panel" data-editor-panel="conversion">
                 <div class="utility-grid"><div><h4>Conversión de audio</h4><p>Convierte el audio activo o selecciona otro archivo.</p><button class="secondary-button" id="conversion-select">Seleccionar archivo</button><div id="conversion-file" class="file-list">Usará el audio activo.</div></div><div><label>Formato<select id="conversion-format"><option value="mp3">MP3 estándar universal 44.1kHz 128kbps stereo</option><option value="wav">WAV estándar universal 44.1kHz 16-bit stereo</option><option value="universal_pack">Pack universal MP3 + WAV estándar</option><option value="mp3_original">MP3 original</option><option value="mp3_mono_96">MP3 24kHz 96kbps mono</option><option value="mp3_48k">MP3 48kHz 192kbps mono</option><option value="wav_8k">WAV PCM 8kHz mono</option><option value="wav_16k">WAV PCM 16kHz mono</option><option value="wav_24k">WAV PCM 24kHz mono</option><option value="ulaw_8k">Asterisk ULAW 8kHz</option><option value="alaw_8k">Asterisk ALAW 8kHz</option><option value="sln_8k">Asterisk SLN 8kHz</option><option value="sln16">Asterisk SLN16 16kHz</option><option value="asterisk_pack">Pack Asterisk</option><option value="mp3_8k">MP3 8kHz 24kbps mono</option></select></label><label>Nombre de salida<input id="conversion-name" value="audio_convertido" /></label><button class="primary-button" id="conversion-run">Convertir audio</button></div></div>
               </section>
               <section class="editor-tab-panel" data-editor-panel="idtag">
-                <div class="utility-grid idtag-grid"><div><h4>IDTAG / Metadatos</h4><p>Guarda título, artista, álbum, género, pista, comentario y carátula en el archivo.</p><button class="secondary-button" id="idtag-select">Seleccionar audio</button><div id="idtag-file" class="file-list">Usará el audio activo.</div><div class="cover-preview" id="idtag-cover-preview"><span>Sin carátula</span><img id="idtag-cover-image" alt="Previsualización de carátula" /></div><button class="secondary-button" id="idtag-cover-select">Seleccionar carátula</button><div id="idtag-cover-file" class="file-list">Sin carátula seleccionada.</div></div><div class="tag-fields"><label>Título<input id="tag-title" /></label><label>Artista<input id="tag-artist" /></label><label>Álbum<input id="tag-album" /></label><label>Artista del álbum<input id="tag-album-artist" /></label><label>Género<input id="tag-genre" /></label><label>Fecha<input id="tag-date" /></label><label>Pista<input id="tag-track" /></label><label>Comentario<input id="tag-comment" /></label><button class="primary-button" id="idtag-run">Guardar IDTAG</button></div></div>
+                <div class="utility-grid idtag-grid"><div><h4>IDTAG / Metadatos</h4><p>Guarda título, artista, álbum, género, pista, comentario y carátula en el mismo archivo.</p><button class="secondary-button" id="idtag-select">Seleccionar audio</button><div id="idtag-file" class="file-list">Usará el audio activo.</div><div class="cover-preview" id="idtag-cover-preview"><span>Sin carátula</span><img id="idtag-cover-image" alt="Previsualización de carátula" /></div><button class="secondary-button" id="idtag-cover-select">Seleccionar carátula</button><div id="idtag-cover-file" class="file-list">Sin carátula seleccionada.</div></div><div class="tag-fields"><label>Título<input id="tag-title" /></label><label>Artista<input id="tag-artist" /></label><label>Álbum<input id="tag-album" /></label><label>Artista del álbum<input id="tag-album-artist" /></label><label>Género<input id="tag-genre" /></label><label>Fecha<input id="tag-date" /></label><label>Pista<input id="tag-track" /></label><label>Comentario<input id="tag-comment" /></label><button class="primary-button" id="idtag-run">Guardar IDTAG</button></div></div>
               </section>
             </div>
           </section>

@@ -224,7 +224,7 @@ impl Voxi {
             "voice_generate_batch" => format!("Generar {} narraciones por escenas", a["scenes"].as_array().map(Vec::len).unwrap_or(0)),
             "voice_transcribe" => format!("Transcribir {} con {}", base_name(&a["input_path"]), if a["engine"] == "fasterwhisper" { "faster-whisper" } else { "Whisper.cpp" }),
             "voice_convert_audio" => format!("Convertir {} a {}", base_name(&a["input_path"]), a["profile"].as_str().unwrap_or("?")),
-            "voice_merge_audio" => format!("{} {}", if a["mode"] == "mix" { "Mezclar" } else { "Unir uno tras otro" }, a["input_paths"].as_array().map(|l| l.iter().map(base_name).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+            "voice_merge_audio" => format!("{} {}", if a["mode"] == "mix" { "Mezclar" } else if a["mode"] == "stereo" { "Poner en dos canales" } else { "Unir uno tras otro" }, a["input_paths"].as_array().map(|l| l.iter().map(base_name).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
             "voice_split_audio" => format!("Dividir {} en {} s", base_name(&a["input_path"]), a["split_points"].as_array().map(|l| l.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" s, ")).unwrap_or_default()),
             "voice_render_audio" => format!("Editar {}{}{}", base_name(&a["input_path"]), a["effect"].as_str().filter(|e| *e != "none").map(|e| format!(" con efecto {e}")).unwrap_or_default(), a["cuts"].as_array().filter(|c| !c.is_empty()).map(|c| format!(", {} recorte(s)", c.len())).unwrap_or_default()),
             _ => format!("{}: {}", tool.title, clip(&a.as_object().map(|o| o.iter().map(|(k, v)| format!("{k}={}", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect::<Vec<_>>().join(", ")).unwrap_or_default(), 220)),

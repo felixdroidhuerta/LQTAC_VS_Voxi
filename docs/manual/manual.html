@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Manual de VS Voxi 2.0</title>
+<!-- Manual para usuarios. Tras cambiarlo: node docs/manual/build.cjs (crea assets/manual-local.pdf, que va en el instalador). -->
+<style>
+@page { size: A4; margin: 17mm 16mm 18mm; }
+body { margin: 0; font: 11pt/1.5 "Segoe UI", "Inter", "DejaVu Sans", sans-serif; color: #241c3a; }
+h1, h2, h3 { color: #4c2a9c; line-height: 1.2; break-after: avoid; }
+h2 { break-before: page; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 2px solid #b794ff; font-size: 20pt; }
+h3 { margin: 16px 0 4px; font-size: 13pt; }
+p { margin: 6px 0; } ol, ul { margin: 6px 0; padding-left: 22px; } li { margin: 3px 0; }
+img.shot { display: block; max-width: 100%; margin: 10px auto; border-radius: 8px; } figure { margin: 0; break-inside: avoid; }
+.tip { margin: 10px 0; padding: 8px 13px; border-left: 4px solid #8b5cf6; background: #f4efff; break-inside: avoid; }
+table { width: 100%; margin: 8px 0; border-collapse: collapse; font-size: 10pt; } tr { break-inside: avoid; }
+th, td { padding: 6px 8px; border-bottom: 1px solid #dcd2f2; text-align: left; vertical-align: top; } th { color: #4c2a9c; background: #f4efff; }
+b { color: #35215f; } kbd { padding: 0 5px; border: 1px solid #b8a8dc; border-radius: 4px; font: inherit; font-size: 9.5pt; }
+.cover { height: 235mm; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.cover img { width: 190px; } .cover h1 { margin: 22px 0 4px; font-size: 38pt; } .cover p { font-size: 14pt; color: #6a5a92; }
+.toc { columns: 1; font-size: 12pt; } .two { display: grid; grid-template-columns: 1fr 235px; gap: 18px; }
+</style></head><body>
+<section class="cover"><img src="img/voxi.png" alt=""><h1>VS Voxi</h1><p>Voice Studio by LQTAC · Versión 2.0</p><p>Manual de usuario</p></section>
+
+<h2>Qué puedes hacer</h2>
+<p>VS Voxi convierte textos en voz, clona voces, transcribe audios y te deja editar el resultado. Todo está en el menú de la izquierda:</p>
+<ol class="toc"><li><b>Generación de voz:</b> escribe un texto y escúchalo con la voz que elijas.</li><li><b>Clonador de voz:</b> crea una voz a partir de una grabación corta.</li><li><b>STT / Transcripción:</b> pasa un audio a texto.</li><li><b>Proyectos:</b> abre lo que has guardado.</li><li><b>Editor de audio:</b> recorta, divide, une, añade efectos y carátula.</li><li><b>Configuración:</b> instala los componentes opcionales.</li><li><b>Voxi · asistente:</b> pide las cosas escribiéndolas.</li></ol>
+<h3>Tu primer audio en un minuto</h3>
+<ol><li>Entra en <b>Generación de voz</b> y deja el motor <b>Edge TTS</b> (necesita internet).</li><li>Escribe tu texto y pulsa <b>Generar audio Edge</b>.</li><li>Escúchalo en la barra <b>Audio activo</b>, arriba.</li><li>Pulsa <b>Exportar audio</b>, elige el formato y dónde guardarlo.</li></ol>
+<div class="tip"><b>El audio activo</b> es el último que has generado o abierto. Los botones del editor, la transcripción y Voxi trabajan con él si no eliges otro archivo.</div>
+<h3>Letra más grande</h3>
+<p>Usa los botones <b>−</b> y <b>+</b> de arriba a la derecha, o <kbd>Ctrl</kbd> <kbd>+</kbd> y <kbd>Ctrl</kbd> <kbd>−</kbd>. Con <kbd>Ctrl</kbd> <kbd>0</kbd> vuelves al 100 %. VS Voxi recuerda el tamaño. La ventana también se agranda arrastrando sus bordes.</p>
+
+<h2>Generar una voz</h2>
+<figure><img class="shot" src="img/generacion.jpg" alt="Pantalla Generación de voz"></figure>
+<ol><li>Elige el <b>motor</b> y la <b>voz</b>. Con <b>Cargar voces</b> ves el catálogo completo de Edge.</li><li>Escribe el texto. Los puntos y las comas marcan las pausas.</li><li>Ajusta velocidad, tono y volumen si lo necesitas.</li><li>Pulsa el botón de generar. El audio aparece a la derecha.</li></ol>
+<table><tr><th>Motor</th><th>Para qué</th><th>Necesita</th></tr>
+<tr><td><b>Edge TTS</b></td><td>La opción recomendada para español: natural y rápida.</td><td>Internet</td></tr>
+<tr><td><b>Azure Speech</b></td><td>Las voces de tu cuenta de Azure.</td><td>Internet y tu clave de Azure</td></tr>
+<tr><td><b>Qwen TTS</b></td><td>Voces en tu equipo, sin internet. No son nativas de español y se nota el acento. Tarda más.</td><td>Componente Qwen</td></tr>
+<tr><td><b>MeloTTS</b></td><td>Voz sencilla en tu equipo, sin internet.</td><td>Componente MeloTTS</td></tr>
+<tr><td><b>Matxa</b></td><td>Voces en catalán, hasta 500 caracteres.</td><td>Internet</td></tr></table>
+<p>El panel <b>Última locución</b>, en el menú, muestra el motor, la voz y cuánto ha tardado.</p>
+<div class="tip">Cuando escribes «VS Voxi» en un texto en español, la voz lee «Uve Ese Voxi».</div>
+
+<h2>Clonar una voz</h2>
+<figure><img class="shot" src="img/clonador.jpg" alt="Pantalla Clonador de voz"></figure>
+<h3>1. Crea el perfil</h3>
+<ol><li>Pulsa <b>Usar WAV existente</b> y elige una grabación de <b>3 a 12 segundos</b>, con una sola persona, sin música ni ruido.</li><li>Pon un nombre y el idioma.</li><li>Escribe <b>exactamente</b> lo que se dice en la grabación.</li><li>Pulsa <b>Guardar perfil local</b>.</li></ol>
+<h3>2. Úsalo</h3>
+<ol><li>Elige el perfil y escribe el texto en <b>Texto clonado</b>.</li><li>Pulsa <b>Generar y cargar audio</b>. La primera vez tarda más porque carga el modelo.</li></ol>
+<div class="tip"><b>Qwen3 Base</b> es el motor recomendado. <b>OpenVoice V2</b> admite grabaciones más largas, pero tarda más y puede sonar metálico. Clona solo voces para las que tengas permiso.</div>
+
+<h2>Pasar un audio a texto</h2>
+<figure><img class="shot" src="img/transcripcion.jpg" alt="Pantalla de transcripción"></figure>
+<ol><li>Instala antes <b>Transcripción local</b> en Configuración.</li><li>Pulsa <b>Seleccionar audio</b>, o deja el audio activo.</li><li>Elige el <b>idioma</b>. Si lo indicas, el resultado suele ser mejor que con la detección automática.</li><li>Pulsa <b>Transcribir audio</b>.</li></ol>
+<p>El texto aparece debajo. Puedes corregirlo, darle formato y guardarlo. Marca <b>Mostrar tiempos</b> para ver en qué momento empieza cada frase.</p>
+<div class="tip">Los puntos y las comas los deduce el programa de las pausas y la entonación. Si se habla muy deprisa pondrá menos, y conviene repasar el texto.</div>
+
+<h2>Editar un audio</h2>
+<figure><img class="shot" src="img/editor.jpg" alt="Editor con un recorte en rojo y una división en amarillo"></figure>
+<h3>Escuchar</h3>
+<p>Pulsa en la onda para colocar el cursor y luego <b>Reproducir</b>. El mismo botón hace la <b>pausa</b>; <b>Parar</b> vuelve al principio. También sirve la barra espaciadora. Si hay un tramo seleccionado, suena solo ese tramo.</p>
+<h3>Quitar un trozo</h3>
+<ol><li>Pulsa <b>Recortar</b> y arrastra sobre la parte que sobra. Queda en rojo y al reproducir se salta.</li><li>Si te equivocas, pulsa <b>Deshacer recorte</b>.</li><li>Pulsa <b>Aplicar edición y crear toma</b> para eliminarlo de verdad.</li></ol>
+<h3>Dividir en partes</h3>
+<ol><li>Coloca el cursor y pulsa <b>Dividir aquí</b> o la tecla <kbd>S</kbd>. Aparece una línea amarilla.</li><li>Al reproducir, el sonido se para al final de cada parte.</li><li>Pulsa <b>Crear partes</b> para guardar cada una por separado.</li></ol>
+<h3>Tomas</h3>
+<p>Cada edición crea una <b>toma</b> nueva y conserva la anterior. En <b>Tomas del proyecto</b> pulsas un nombre para abrirla o ▶ para escucharla.</p>
+
+<h2>Efectos, unión y formatos</h2>
+<figure><img class="shot" src="img/efectos.jpg" alt="Pestaña de efectos"></figure>
+<h3>Efectos</h3>
+<p>Elige un <b>Preset FX</b> y escucha el audio: el cambio se oye al momento. Con <b>Intensidad</b> lo haces más suave o más fuerte. Para combinar varios, marca sus casillas. Se guardan en el audio al pulsar <b>Aplicar edición y crear toma</b>.</p>
+<table><tr><th>Efecto</th><th>Cómo suena</th></tr><tr><td>Radio</td><td>Voz por teléfono o por una radio antigua.</td></tr><tr><td>Eco suave</td><td>La voz se repite. El tiempo se cambia en <b>Eco / retardo</b>.</td></tr><tr><td>Robot</td><td>Voz metálica que vibra.</td></tr><tr><td>Bitcrusher</td><td>Sonido roto, de videojuego antiguo. Con menos bits, más fuerte.</td></tr><tr><td>Voz cálida</td><td>Más graves y menos agudos.</td></tr></table>
+<h3>Unir audios (Fusión)</h3>
+<p>Añade los archivos y elige el modo: <b>uno detrás de otro</b>, <b>mezcla simultánea</b> o <b>dos canales</b>, que pone el primero a la izquierda y el segundo a la derecha.</p>
+<h3>Cambiar de formato (Conversión)</h3>
+<p>Elige uno o varios archivos, o una carpeta entera, y el formato de salida. Los originales no se tocan.</p>
+
+<h2>Título, artista y carátula</h2>
+<figure><img class="shot" src="img/idtag.jpg" alt="Pestaña IDTAG"></figure>
+<ol><li>En el editor, abre la pestaña <b>IDTAG</b>. Verás los datos que ya tiene el archivo.</li><li>Rellena o corrige los campos. Si vacías uno, se borra.</li><li>Elige una carátula si quieres. Solo se puede guardar en archivos <b>MP3</b>.</li><li>Pulsa <b>Guardar IDTAG</b>. Se guarda <b>en el mismo archivo</b>.</li></ol>
+<div class="tip">Si aparece un aviso de que no se puede guardar, cierra el archivo en el reproductor de música y vuelve a intentarlo.</div>
+
+<h2>Guardar tu trabajo</h2>
+<figure><img class="shot" src="img/proyectos.jpg" alt="Pantalla Proyectos"></figure>
+<h3>Guardar el proyecto</h3>
+<p>Escribe un nombre arriba y pulsa <b>Guardar</b>. El proyecto (.tacvs) conserva todas las tomas con sus audios. Si cambias el nombre y vuelves a guardar, se crea otro proyecto y el primero se queda como estaba. Para seguir otro día, ábrelo en <b>Proyectos</b>.</p>
+<h3>Exportar el audio</h3>
+<p>Pulsa <b>Exportar audio</b> para obtener un archivo que puedas enviar o publicar. Incluye los recortes y efectos que tengas puestos, y en MP3 también el título y la carátula.</p>
+<table><tr><th>Quieres…</th><th>Usa</th></tr><tr><td>Seguir editando otro día</td><td>Guardar</td></tr><tr><td>Enviar o publicar el audio</td><td>Exportar audio</td></tr></table>
+
+<h2>Voxi, tu asistente</h2>
+<div class="two"><div><p>Pulsa el botón redondo de abajo a la derecha y escribe lo que necesitas. Por ejemplo:</p>
+<ul><li>«¿Qué voces en español hay?»</li><li>«Genera una prueba con Elvira: Hola, soy Voxi»</li><li>«Transcribe el audio activo»</li><li>«Divide el audio en el segundo 12»</li><li>«Convierte este audio a WAV de 16 kHz»</li></ul>
+<p>Antes de crear un archivo, Voxi te enseña lo que va a hacer. Pulsa <b>Hacer</b> para aceptar o <b>No</b> para cancelar.</p>
+<p>El resultado aparece en la conversación. Con <b>Abrir en el editor</b> lo sigues trabajando.</p>
+<p>Con el botón del altavoz, Voxi lee sus respuestas en voz alta (necesita internet).</p>
+<p>Voxi no borra proyectos ni crea perfiles de clonación: eso lo haces tú en sus pantallas.</p>
+<div class="tip">Voxi funciona en tu equipo, sin internet. Necesita el componente <b>IA de Voxi</b>. Como cualquier IA, puede equivocarse: lee la tarjeta antes de aceptar.</div></div>
+<figure><img class="shot" src="img/voxi.jpg" alt="Voxi pide permiso para convertir un audio"></figure></div>
+
+<h2>Componentes y ayuda</h2>
+<figure><img class="shot" src="img/componentes.jpg" alt="Componentes opcionales"></figure>
+<p>Las piezas grandes se instalan aparte en <b>Configuración</b>, en <b>Componentes opcionales</b>. Pulsa <b>Instalar</b> solo en las que vayas a usar y no cierres el programa durante la descarga. Al quitarlas no se borran tus proyectos ni tus voces.</p>
+<h3>Si algo no funciona</h3>
+<table><tr><th>Qué pasa</th><th>Qué hacer</th></tr>
+<tr><td>Edge no genera la voz</td><td>Comprueba la conexión a internet y vuelve a intentarlo.</td></tr>
+<tr><td>Un motor dice que falta el componente</td><td>Instálalo en Configuración.</td></tr>
+<tr><td>La voz local tarda mucho</td><td>Es normal la primera vez. Cierra otros programas pesados o usa textos más cortos.</td></tr>
+<tr><td>La voz clonada no se parece</td><td>Usa una grabación más limpia y revisa que la transcripción sea exacta.</td></tr>
+<tr><td>Al guardar avisa de tomas no incluidas</td><td>El audio de esas tomas se movió o se borró. Las demás se han guardado.</td></tr>
+<tr><td>El indicador «Motor de voz conectado» no está en verde</td><td>Pulsa <b>Comprobar runtime</b>. Si sigue igual, reinstala VS Voxi.</td></tr></table>
+<h3>Usar VS Voxi desde Claude o Codex</h3>
+<p>Es opcional. En <b>Configuración</b>, pulsa <b>Configurar conexión MCP</b> y elige el programa.</p>
+</body></html>

@@ -76,6 +76,14 @@ pub fn split_text(text: &str, max: usize) -> Vec<String> {
     chunks
 }
 
+/// «VS Voxi» se lee «Uve Ese Voxi» en español. Solo cambia lo que se envía al motor de voz, no el texto del usuario.
+pub fn speakable(text: &str, language: &str) -> String {
+    let l = language.to_lowercase();
+    // Qwen usa «Auto» y «Spanish»; MeloTTS, «Español»; Edge y Azure, el código de la voz.
+    if !(l == "es" || l.starts_with("es-") || l.starts_with("esp") || l == "spanish" || l == "auto") { return text.to_string(); }
+    regex::Regex::new(r"(?i)\bVS[\s\u{a0}_-]*Voxi\b").unwrap().replace_all(text, "Uve Ese Voxi").to_string()
+}
+
 async fn edge_chunk(text: &str, voice: &str, rate: &str, pitch: &str) -> R<Vec<u8>> {
     let connection = uuid::Uuid::new_v4().simple().to_string();
     let url = format!("{WSS}?TrustedClientToken={TRUSTED_TOKEN}&ConnectionId={connection}&Sec-MS-GEC={}&Sec-MS-GEC-Version=2-{CHROMIUM_FULL}", edge_token::generate_sec_ms_gec());
@@ -121,6 +129,7 @@ pub async fn edge_generate(layout: &Layout, msg: &Value) -> R<Value> {
     if text.chars().count() > 100_000 { return err("El texto supera el límite de 100.000 caracteres."); }
     let voice = s(msg, "voice").unwrap_or_else(|| "es-ES-ElviraNeural".into());
     if !regex::Regex::new(r"^[A-Za-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z0-9-]+$").unwrap().is_match(&voice) { return err("Voz Edge no válida."); }
+    let text = speakable(&text, &voice);
     let rate = signed(msg, "rate", "%");
     let pitch = signed(msg, "pitch", "Hz");
     let mut audio = Vec::new();
@@ -156,6 +165,7 @@ pub async fn azure_generate(layout: &Layout, http: &reqwest::Client, msg: &Value
     if !region.chars().all(|c| c.is_ascii_alphanumeric()) { return err("Región de Azure no válida."); }
     let voice = s(msg, "voice").unwrap_or_else(|| "es-ES-ElviraNeural".into());
     let locale: String = voice.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
+    let text = speakable(&text, &voice);
     let ssml = format!("<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{}\"><voice name=\"{}\"><prosody rate=\"{}\" pitch=\"{}\" volume=\"{}\">{}</prosody></voice></speak>", xml_escape(&locale), xml_escape(&voice), xml_escape(&signed(msg, "rate", "%")), xml_escape(&signed(msg, "pitch", "Hz")), xml_escape(&signed(msg, "volume", "%")), xml_escape(&text));
     let response = http.post(format!("https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"))
         .header("Ocp-Apim-Subscription-Key", key).header("Content-Type", "application/ssml+xml")
@@ -288,6 +298,7 @@ fn need(layout: &Layout, venv: &str, script: &str, component: &str) -> R<(PathBu
 
 pub async fn local_generate(layout: &Layout, engine: &str, msg: &Value) -> R<Value> {
     let text = s(msg, "text").ok_or("Escribe un texto antes de generar audio.")?;
+    let text = speakable(&text, &s(msg, "language").unwrap_or_else(|| "Spanish".into()));
     let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| engine.into()), ".wav");
     let (python, script, args) = match engine {
         "qwen" => {
@@ -431,6 +442,7 @@ pub async fn clone_generate(layout: &Layout, msg: &Value) -> R<Value> {
     let reference = profile.get("ref_text").or_else(|| profile.get("reference_text")).and_then(Value::as_str).unwrap_or("").to_string();
     if reference.is_empty() { return err("El perfil no tiene transcripción de referencia."); }
     let language = profile.get("language").and_then(Value::as_str).unwrap_or("es").to_lowercase();
+    let text = speakable(&text, &language);
     let engine = s(msg, "engine").unwrap_or_else(|| "qwen".into()).to_lowercase();
     let temp = output_file(&layout.outputs, "clone_source", ".wav");
     let (engine_id, stdout) = if engine == "openvoice" || engine == "openvoice_v2" {
@@ -543,6 +555,12 @@ mod tests {
 #[cfg(test)]
 mod backend_tests {
     use super::*;
+    #[test]
+    fn vs_voxi_se_lee_uve_ese_voxi() {
+        assert_eq!(speakable("Bienvenido a VS Voxi, soy Voxi. vs-voxi", "es-ES-ElviraNeural"), "Bienvenido a Uve Ese Voxi, soy Voxi. Uve Ese Voxi");
+        assert_eq!(speakable("VSVoxi", "Español"), "Uve Ese Voxi");
+        assert_eq!(speakable("Welcome to VS Voxi", "en-US-AriaNeural"), "Welcome to VS Voxi");
+    }
     #[test]
     fn linea_de_ejecucion_y_errores_de_python() {
         assert_eq!(backend_line("cargando\nLQTAC_BACKEND=OpenVINO · CPU\nOK OpenVINO CPU x.wav\n").as_deref(), Some("OpenVINO · CPU"));

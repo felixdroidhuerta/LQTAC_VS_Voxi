@@ -38,7 +38,7 @@ let batchFolder = null;
 const engineDefinitions = {
   edge: { label: 'Edge TTS', note: 'Motor online de Microsoft. Filtra y carga el catálogo de voces disponible.', fields: () => `<label class="wide">Filtro de idioma<input id="engine-locale" value="es-ES" placeholder="es-ES"></label><label class="wide">Voz<select id="engine-voice"><option value="es-ES-ElviraNeural">es-ES-ElviraNeural</option></select></label>` },
   azure: { label: 'Azure Speech', note: 'Usa tu recurso de Azure Speech. También admite SPEECH_KEY y SPEECH_REGION del entorno.', fields: () => `<label>Clave de Speech<input id="engine-key" type="password"></label><label>Región<input id="engine-region" placeholder="westeurope"></label><label class="wide">Voz<input id="engine-voice" value="es-ES-ElviraNeural"></label><div class="azure-links wide"><button type="button" class="primary-button" data-external-url="https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices">Abrir portal: crear Speech y obtener clave</button><button type="button" class="secondary-button" data-external-url="https://learn.microsoft.com/azure/ai-services/speech-service/overview">Abrir guía oficial de Azure Speech</button><button type="button" class="secondary-button" id="azure-load-environment">Cargar credenciales del entorno</button></div>` },
-  qwen: { label: 'Qwen TTS', note: 'Motor local. La primera carga del modelo puede tardar.', fields: () => `<label>Voz<select id="engine-voice">${['serena','ryan','dylan','aiden','eric','ono_anna','sohee','uncle_fu','vivian'].map(v => `<option>${v}</option>`).join('')}</select></label><label>Idioma<select id="engine-language">${['Auto','Spanish','English','Portuguese','French','Italian','German','Chinese','Japanese','Korean','Russian'].map(v => `<option>${v}</option>`).join('')}</select></label><label class="wide">Modelo<input id="engine-model" value="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"></label><label class="wide">Instrucción de estilo<input id="engine-instruct" placeholder="Ej.: voz cálida, íntima y cercana"></label>` },
+  qwen: { label: 'Qwen TTS', note: 'Motor local. La primera carga del modelo puede tardar. Sus voces no son nativas de español (serena, vivian, uncle_fu, dylan y eric son chinas; ryan y aiden, inglesas; ono_anna, japonesa; sohee, coreana) y se nota el acento. Para un español natural usa Edge o clona una voz española.', fields: () => `<label>Voz<select id="engine-voice">${['serena','ryan','dylan','aiden','eric','ono_anna','sohee','uncle_fu','vivian'].map(v => `<option>${v}</option>`).join('')}</select></label><label>Idioma<select id="engine-language">${['Auto','Spanish','English','Portuguese','French','Italian','German','Chinese','Japanese','Korean','Russian'].map(v => `<option>${v}</option>`).join('')}</select></label><label class="wide">Modelo<input id="engine-model" value="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"></label><label class="wide">Instrucción de estilo<input id="engine-instruct" placeholder="Ej.: voz cálida, íntima y cercana"></label>` },
   melo: { label: 'MeloTTS', note: 'Motor local gratuito. La primera ejecución puede preparar o descargar el modelo.', fields: () => `<label>Idioma<select id="engine-language">${['Español','English','Français','中文','日本語','한국어'].map(v => `<option>${v}</option>`).join('')}</select></label><label>Voz<input id="engine-voice" value="ES"></label><label class="wide">Velocidad del modelo<select id="engine-speed">${['0.75','0.9','1.0','1.1','1.25','1.5'].map(v => `<option>${v}</option>`).join('')}</select></label>` },
   matxa: { label: 'Matxa alVoCat CA', note: 'Motor online experimental para catalán. Máximo 500 caracteres.', fields: () => `<label>Acento<select id="engine-accent">${['balear','central','nord-occidental','valencia'].map(v => `<option>${v}</option>`).join('')}</select></label><label>Voz<select id="engine-voice"></select></label><label>Temperatura<input id="engine-temperature" type="number" min="0.1" max="0.8" step="0.01" value="0.20"></label><label>Ritmo del modelo<input id="engine-length" type="number" min="0.8" max="1.1" step="0.01" value="0.89"></label>` }
 };
@@ -111,14 +111,14 @@ let audioContext = null;
 let mediaSourceNode = null;
 let liveFxNodes = [];
 const EQ_BANDS = [
-  { key: 'eq_60', id: 'eq-band-60', frequency: 60, warm: 2 },
-  { key: 'eq_170', id: 'eq-band-170', frequency: 170, warm: 1 },
-  { key: 'eq_310', id: 'eq-band-310', frequency: 310, warm: 0 },
-  { key: 'eq_600', id: 'eq-band-600', frequency: 600, warm: 0 },
-  { key: 'eq_1000', id: 'eq-band-1000', frequency: 1000, warm: 0 },
-  { key: 'eq_3000', id: 'eq-band-3000', frequency: 3000, warm: 0 },
-  { key: 'eq_6000', id: 'eq-band-6000', frequency: 6000, warm: -1 },
-  { key: 'eq_12000', id: 'eq-band-12000', frequency: 12000, warm: -1 }
+  { key: 'eq_60', id: 'eq-band-60', frequency: 60 },
+  { key: 'eq_170', id: 'eq-band-170', frequency: 170 },
+  { key: 'eq_310', id: 'eq-band-310', frequency: 310 },
+  { key: 'eq_600', id: 'eq-band-600', frequency: 600 },
+  { key: 'eq_1000', id: 'eq-band-1000', frequency: 1000 },
+  { key: 'eq_3000', id: 'eq-band-3000', frequency: 3000 },
+  { key: 'eq_6000', id: 'eq-band-6000', frequency: 6000 },
+  { key: 'eq_12000', id: 'eq-band-12000', frequency: 12000 }
 ];
 
 function projectTemplate(name = 'mi_proyecto') {
@@ -139,7 +139,7 @@ function updateSelectionInfo() {
   if (selectionStart === null || selectionEnd === null || !waveformDuration) $('#selection-info').textContent = 'Sin selección';
   else $('#selection-info').textContent = `Selección: ${formatTime(Math.min(selectionStart, selectionEnd))} → ${formatTime(Math.max(selectionStart, selectionEnd))}`;
   $('#cursor-info').textContent = `Cursor: ${formatTime(cursorSeconds)}`;
-  $('#cuts-info').textContent = cutSegments.length ? `${cutSegments.length} recorte(s) marcado(s)` : 'Sin recortes';
+  $('#cuts-info').textContent = cutSegments.length ? `${cutSegments.length} recorte(s) sin aplicar` : 'Sin recortes';
 }
 
 function drawWaveform(canvas, compact = false) {
@@ -160,7 +160,7 @@ function drawWaveform(canvas, compact = false) {
   const step = width / Math.max(1, waveformPeaks.length - 1);
   waveformPeaks.forEach((peak, index) => { const x = index * step; const amp = Math.max(compact ? 1.5 : 2, peak * height * .42); ctx.moveTo(x, height / 2 - amp); ctx.lineTo(x, height / 2 + amp); }); ctx.stroke();
   const cursorX = toX(cursorSeconds); ctx.strokeStyle = '#fff7e6'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cursorX, 0); ctx.lineTo(cursorX, height); ctx.stroke();
-  if (!compact) updateSelectionInfo();
+  if (!compact) { updateSelectionInfo(); updateSplitButtons(); }
 }
 function redrawWaveforms() { drawWaveform(waveformCanvas); drawWaveform(previewCanvas, true); }
 function resetEditor() { waveformPeaks = []; waveformDuration = 0; selectionStart = null; selectionEnd = null; cursorSeconds = 0; cutSegments = []; splitPoints = []; currentAudioPath = null; audioPlayer.pause(); audioPlayer.removeAttribute('src'); audioPlayer.load(); audioPlayer.classList.remove('ready'); $('#reveal-output').disabled = true; $('#waveform-info').textContent = 'Sin audio cargado'; $('#preview-wave-info').textContent = 'Sin audio'; $('#preview-wave-wrap').classList.remove('ready'); $('#preview-empty').style.display = ''; $('#active-audio-bar').classList.remove('ready'); $('#active-audio-name').textContent = 'Genera o abre un audio para comenzar'; redrawWaveforms(); updateSelectionInfo(); }
@@ -168,17 +168,19 @@ function resetEditor() { waveformPeaks = []; waveformDuration = 0; selectionStar
 async function loadAudioInEditor(filePath, url, label = 'Audio cargado') {
   currentAudioPath = filePath; if (audioPlayer.dataset.blob) URL.revokeObjectURL(audioPlayer.dataset.blob); const playableUrl = await window.voiceStudio.playable(url); audioPlayer.dataset.blob = playableUrl.startsWith('blob:') ? playableUrl : ''; audioPlayer.src = playableUrl; audioPlayer.classList.add('ready'); $('#active-audio-bar').classList.add('ready'); $('#active-audio-name').textContent = `${label} · ${filePath}`; $('#reveal-output').disabled = false;
   const analysis = await window.voiceStudio.analyzeAudio(filePath);
-  waveformPeaks = analysis.peaks || []; waveformDuration = Number(analysis.duration) || 0; cursorSeconds = 0; selectionStart = null; selectionEnd = null; splitPoints = [];
+  waveformPeaks = analysis.peaks || []; waveformDuration = Number(analysis.duration) || 0; cursorSeconds = 0; selectionStart = null; selectionEnd = null; splitPoints = []; cutSegments = []; playUntil = null;
   $('#waveform-info').textContent = `${formatTime(waveformDuration)} · ${waveformPeaks.length} puntos`; $('#preview-wave-info').textContent = `${formatTime(waveformDuration)} · onda real`; $('#preview-wave-wrap').classList.add('ready'); $('#preview-empty').style.display = 'none'; generationState.textContent = label; redrawWaveforms();
+  idtagFile = ''; idtagLoadedPath = null; if ($('[data-editor-panel="idtag"]').classList.contains('active')) loadIdTags();
 }
-function addAudioTake(result, metadata = {}) { if (!currentProject) currentProject = projectTemplate('mi_proyecto'); const now = new Date().toISOString().slice(0, 19).replace('T', ' '); const index = currentProject.takes.length + 1; const take = { id: `take_${String(index).padStart(3, '0')}`, index, name: metadata.name || `Toma ${index}`, created_at: now, updated_at: now, _source_path: result.path, cuts: metadata.cuts || [], fx: metadata.fx || {}, tts: metadata.tts || { mode: 'Editor de audio', text: '' } }; currentProject.takes.push(take); currentProject.active_take_id = take.id; return take; }
+function addAudioTake(result, metadata = {}) { if (!currentProject) currentProject = projectTemplate('mi_proyecto'); const now = new Date().toISOString().slice(0, 19).replace('T', ' '); const index = 1 + Math.max(0, ...currentProject.takes.map(item => Number(String(item.id).replace(/\D/g, '')) || 0)); const take = { id: `take_${String(index).padStart(3, '0')}`, index, name: metadata.name || `Toma ${index}`, created_at: now, updated_at: now, _source_path: result.path, cuts: metadata.cuts || [], fx: metadata.fx || {}, tts: metadata.tts || { mode: 'Editor de audio', text: '' } }; currentProject.takes.push(take); currentProject.active_take_id = take.id; renderTakes(); return take; }
 function registerGeneratedTake(result) { const text = $('#voice-text').value.trim(); const engine = engineDefinitions[$('#engine').value]; const voice = $('#engine-voice')?.value || ''; addAudioTake(result, { name: text.slice(0, 38) || 'Toma generada', tts: { mode: engine.label, text, voice, rate: signed($('#motor-rate').value, '%'), pitch: signed($('#motor-pitch').value, 'Hz'), volume: signed($('#motor-volume').value, '%') } }); currentProject.creation = { system: engine.label, voice }; }
 function currentEqBands() { return Object.fromEntries(EQ_BANDS.map(band => [band.key, Number($(`#${band.id}`).value) || 0])); }
 function updateEqOutputs() { const values = currentEqBands(); const total = Object.values(values).reduce((sum, value) => sum + value, 0); EQ_BANDS.forEach(band => { const output = $(`#${band.id}-value`); if (output) output.textContent = `${signed(values[band.key], ' dB')}`; }); const average = Math.round((total / EQ_BANDS.length) * 10) / 10; $('#eq-summary').textContent = `EQ ${signed(average, ' dB')}`; $('#eq-footer').textContent = `EQ ${signed(average, ' dB')}`; }
 function currentFxConfig() { const eqBands = currentEqBands(); return { intensity: Number($('#fx-intensity').value), echo_delay: Number($('#fx-echo-delay').value), bits: Number($('#fx-bits').value), metal: Number($('#fx-metal').value), radio_enabled: $('#fx-radio-enabled').checked, echo_enabled: $('#fx-echo-enabled').checked, robot_enabled: $('#fx-robot-enabled').checked, crusher_enabled: $('#fx-crusher-enabled').checked, eq_enabled: $('#fx-eq-enabled').checked, eq_bands: eqBands, eq_low: eqBands.eq_60, eq_mid: eqBands.eq_1000, eq_high: eqBands.eq_6000 }; }
 function rememberLiveFxNode(node) { liveFxNodes.push(node); return node; }
-function crusherCurve(bits, amount) { const size = 4096; const curve = new Float32Array(size); const levels = Math.max(2, 2 ** Math.max(2, Math.min(16, Math.round(bits)))); const mix = Math.max(0, Math.min(1, amount)); for (let index = 0; index < size; index++) { const sample = (index * 2) / (size - 1) - 1; const crushed = Math.round(sample * levels) / levels; curve[index] = sample * (1 - mix) + crushed * mix; } return curve; }
-function releaseLiveFxGraph() { if (mediaSourceNode) { try { mediaSourceNode.disconnect(); } catch (_) {} } liveFxNodes.forEach(node => { try { node.disconnect(); } catch (_) {} }); liveFxNodes = []; }
+// Misma escala que al guardar: `bits` incluye el signo. `amount` es la mezcla del efecto.
+function crusherCurve(bits, amount) { const size = 4096; const curve = new Float32Array(size); const levels = 2 ** (Math.max(3, Math.min(16, Math.round(bits))) - 1); const mix = Math.max(0, Math.min(1, amount)); for (let index = 0; index < size; index++) { const sample = (index * 2) / (size - 1) - 1; const crushed = Math.round(sample * levels) / levels; curve[index] = sample * (1 - mix) + crushed * mix; } return curve; }
+function releaseLiveFxGraph() { if (mediaSourceNode) { try { mediaSourceNode.disconnect(); } catch (_) {} } liveFxNodes.forEach(node => { try { node.stop?.(); node.disconnect(); } catch (_) {} }); liveFxNodes = []; }
 function rebuildLiveFx() {
   if (!mediaSourceNode || !audioContext) return;
   releaseLiveFxGraph();
@@ -189,16 +191,113 @@ function rebuildLiveFx() {
   let tail = mediaSourceNode;
   const append = node => { tail.connect(node); tail = rememberLiveFxNode(node); };
   const gain = audioContext.createGain(); gain.gain.value = Math.max(0, 1 + Number($('#edit-volume').value) / 100); append(gain);
-  if (active('radio_enabled', 'radio')) { const highpass = audioContext.createBiquadFilter(); highpass.type = 'highpass'; highpass.frequency.value = 280; append(highpass); const lowpass = audioContext.createBiquadFilter(); lowpass.type = 'lowpass'; lowpass.frequency.value = 3600; append(lowpass); const compressor = audioContext.createDynamicsCompressor(); compressor.threshold.value = -18; compressor.ratio.value = 3; append(compressor); }
-  if (active('robot_enabled', 'robot') || active('crusher_enabled', 'bitcrusher')) { const crusher = audioContext.createWaveShaper(); const amount = active('robot_enabled', 'robot') ? Math.min(1, config.intensity / 100) : 1; crusher.curve = crusherCurve(config.bits, amount); crusher.oversample = '2x'; append(crusher); }
-  if (config.eq_enabled || preset === 'warm') { const bands = config.eq_bands || {}; const eq = EQ_BANDS.map(band => [band.frequency, preset === 'warm' ? band.warm : Number(bands[band.key]) || 0]); eq.forEach(([frequency, value]) => { const filter = audioContext.createBiquadFilter(); filter.type = 'peaking'; filter.frequency.value = frequency; filter.Q.value = 1; filter.gain.value = Number(value) || 0; append(filter); }); }
-  if (Math.abs(Number(config.metal)) >= .1) { const metal = audioContext.createBiquadFilter(); metal.type = 'peaking'; metal.frequency.value = 4200; metal.Q.value = 1; metal.gain.value = Number(config.metal); append(metal); }
-  if (active('echo_enabled', 'echo')) { const dry = audioContext.createGain(); const wet = audioContext.createGain(); const delay = audioContext.createDelay(2); const feedback = audioContext.createGain(); const delaySeconds = Math.max(.02, Math.min(1.6, Number(config.echo_delay) / 1000)); delay.delayTime.value = delaySeconds; wet.gain.value = Math.max(.05, Math.min(.65, Number(config.intensity) / 240)); feedback.gain.value = .28; tail.connect(dry); dry.connect(audioContext.destination); tail.connect(delay); delay.connect(wet); wet.connect(audioContext.destination); delay.connect(feedback); feedback.connect(delay); [dry, wet, delay, feedback].forEach(rememberLiveFxNode); return; }
+  // Mismos efectos y valores que `effect_filters` en src-tauri/src/audio.rs, para que lo que se oye sea lo que se guarda.
+  const intensity = Math.max(0, Math.min(1.5, config.intensity / 100));
+  const filter = (type, frequency, q, value = 0) => { const node = audioContext.createBiquadFilter(); node.type = type; node.frequency.value = frequency; node.Q.value = q; node.gain.value = value; append(node); };
+  // Suma al sonido directo una copia retrasada.
+  const echo = (seconds, wetLevel, feedbackLevel) => { const input = tail; const sum = rememberLiveFxNode(audioContext.createGain()); const delay = rememberLiveFxNode(audioContext.createDelay(2)); const wet = rememberLiveFxNode(audioContext.createGain()); delay.delayTime.value = seconds; wet.gain.value = wetLevel; input.connect(sum); input.connect(delay); delay.connect(wet); wet.connect(sum); if (feedbackLevel) { const feedback = rememberLiveFxNode(audioContext.createGain()); feedback.gain.value = feedbackLevel; delay.connect(feedback); feedback.connect(delay); } tail = sum; };
+  if (active('radio_enabled', 'radio')) {
+    // En Web Audio, la Q de los filtros de paso se da en dB: -3 equivale a 0,707.
+    for (let n = 0; n < 2; n++) filter('highpass', Math.max(120, 200 + 250 * intensity), -3);
+    for (let n = 0; n < 2; n++) filter('lowpass', 3700 - 900 * intensity, -3);
+    filter('peaking', 1700, 1, 7 * intensity);
+    const compressor = audioContext.createDynamicsCompressor(); compressor.threshold.value = -18; compressor.ratio.value = 1 + 2 * Math.max(.1, intensity); append(compressor);
+  }
+  if (active('echo_enabled', 'echo')) echo(Math.max(.02, Math.min(1.6, Number(config.echo_delay) / 1000)), Math.max(.05, Math.min(.65, Number(config.intensity) / 240)), .28);
+  if (active('robot_enabled', 'robot')) {
+    const depth = Math.max(.1, Math.min(1, intensity)); const tremolo = audioContext.createGain(); tremolo.gain.value = 1 - depth / 2;
+    const oscillator = rememberLiveFxNode(audioContext.createOscillator()); oscillator.frequency.value = 55; const swing = rememberLiveFxNode(audioContext.createGain()); swing.gain.value = depth / 2; oscillator.connect(swing); swing.connect(tremolo.gain); oscillator.start(); append(tremolo);
+    echo(.012, Math.max(.05, Math.min(.9, .6 * intensity)), 0);
+  }
+  if (active('crusher_enabled', 'bitcrusher')) { const crusher = audioContext.createWaveShaper(); crusher.curve = crusherCurve(config.bits, Math.min(1, intensity)); append(crusher); }
+  if (Math.abs(Number(config.metal)) >= .1) filter('peaking', 4200, 1, Number(config.metal));
+  if (preset === 'warm') { filter('peaking', 200, .8, 6 * intensity); filter('peaking', 5000, .7, -7 * intensity); const level = audioContext.createGain(); level.gain.value = .8; append(level); }
+  if (config.eq_enabled) EQ_BANDS.forEach(band => filter('peaking', band.frequency, 1, Number(config.eq_bands[band.key]) || 0));
   tail.connect(audioContext.destination);
 }
 async function activateLiveFx() { if (!audioContext) { const AudioContextClass = window.AudioContext || window.webkitAudioContext; if (!AudioContextClass) throw new Error('Web Audio no está disponible en este runtime'); audioContext = new AudioContextClass(); mediaSourceNode = audioContext.createMediaElementSource(audioPlayer); } if (audioContext.state === 'suspended') await audioContext.resume(); rebuildLiveFx(); }
-function registerEditedTake(result) { addAudioTake(result, { name: 'Edición de audio', cuts: cutSegments.slice(), fx: { effect: $('#effect-preset').value, volume: Number($('#edit-volume').value), config: currentFxConfig(), split_points: splitPoints.slice() } }); }
-async function loadProjectAudio(project) { const active = project?.takes?.find(take => take.id === project.active_take_id); if (!active?.clean_audio) return resetEditor(); const info = await window.voiceStudio.getProjectAudioInfo(active.clean_audio); cutSegments = Array.isArray(active.cuts) ? active.cuts : []; await loadAudioInEditor(info.path, info.url, 'Toma cargada'); }
+// Los recortes ya están aplicados en el audio: se guardan solo como historial (`applied_cuts`).
+function registerEditedTake(result, appliedCuts, fx) { const take = addAudioTake(result, { name: 'Edición de audio', fx }); take.applied_cuts = appliedCuts; }
+async function loadProjectAudio(project) {
+  const active = project?.takes?.find(take => take.id === project.active_take_id);
+  if (!active?.clean_audio && !active?._source_path) { resetEditor(); renderTakes(); return; }
+  await openTake(active);
+}
+async function takeAudioPath(take) { return take._source_path || (await window.voiceStudio.getProjectAudioInfo(take.clean_audio)).path; }
+async function openTake(take, label = 'Toma cargada') {
+  const filePath = await takeAudioPath(take);
+  await loadAudioInEditor(filePath, window.voiceStudio.toUrl(filePath), label);
+  // Las ediciones de VS Voxi guardan el audio ya recortado: sus recortes no se vuelven a aplicar.
+  cutSegments = Array.isArray(take.cuts) && !take.fx?.config ? take.cuts.map(cut => cut.slice()) : [];
+  currentProject.active_take_id = take.id;
+  redrawWaveforms(); renderTakes();
+}
+function renderTakes() {
+  const list = $('#takes-list'); const takes = currentProject?.takes || [];
+  $('#takes-panel').hidden = !takes.length;
+  list.replaceChildren(...takes.map(take => {
+    const row = document.createElement('div'); row.className = 'take-row'; row.classList.toggle('active', take.id === currentProject.active_take_id);
+    const play = document.createElement('button'); play.type = 'button'; play.className = 'secondary-button small'; play.textContent = '▶'; play.title = 'Abrir esta toma y escucharla'; play.setAttribute('aria-label', `Escuchar ${take.name}`);
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'take-name'; open.textContent = take.name || take.id; open.title = 'Abrir esta toma en el editor';
+    const load = async listen => { try { await openTake(take); if (listen) playFrom(0); setStatus(`Toma abierta: ${take.name}`); } catch (error) { setStatus(`No se pudo abrir la toma: ${error.message}`); } };
+    play.addEventListener('click', () => load(true)); open.addEventListener('click', () => load(false));
+    row.append(play, open); return row;
+  }));
+}
+
+// ---------- reproducción en el editor ----------
+let playUntil = null; let playFrame = 0;
+function selectionRange() { return selectionStart === null || selectionEnd === null || Math.abs(selectionEnd - selectionStart) < .02 ? null : [Math.min(selectionStart, selectionEnd), Math.max(selectionStart, selectionEnd)]; }
+// Se para al final de la selección o, si hay divisiones, al final de la parte en la que está el cursor.
+function playLimit(start) { const range = selectionRange(); if (range && start >= range[0] - .02 && start < range[1] - .02) return range[1]; return splitPoints.find(point => point > start + .02) ?? null; }
+function playFrom(start) { cursorSeconds = start; audioPlayer.currentTime = start; playUntil = playLimit(start); return audioPlayer.play().catch(error => setStatus(`No se pudo reproducir: ${error.message}`)); }
+function togglePlay() {
+  if (!currentAudioPath) return setStatus('No hay audio cargado.');
+  if (!audioPlayer.paused) return audioPlayer.pause();
+  const range = selectionRange(); let start = cursorSeconds;
+  if (range && (start < range[0] - .02 || start >= range[1] - .02)) start = range[0];
+  if (start >= waveformDuration - .05) start = 0;
+  playFrom(start);
+}
+function stopPlay() { audioPlayer.pause(); playUntil = null; cursorSeconds = selectionRange()?.[0] ?? 0; audioPlayer.currentTime = cursorSeconds; redrawWaveforms(); }
+function seekTo(seconds) { cursorSeconds = seconds; audioPlayer.currentTime = seconds; if (!audioPlayer.paused) playUntil = playLimit(seconds); redrawWaveforms(); }
+function followPlayback() {
+  if (audioPlayer.paused) return;
+  const now = audioPlayer.currentTime || 0;
+  const cut = cutSegments.find(([start, end]) => now >= start && now < end - .03);
+  if (playUntil !== null && now >= playUntil - .005) { audioPlayer.pause(); cursorSeconds = playUntil; audioPlayer.currentTime = playUntil; playUntil = null; }
+  else if (cut && cut[1] >= (playUntil ?? waveformDuration) - .03) { audioPlayer.pause(); cursorSeconds = playUntil ?? waveformDuration; audioPlayer.currentTime = cursorSeconds; playUntil = null; }
+  else if (cut) { cursorSeconds = cut[1]; audioPlayer.currentTime = cut[1]; }
+  else cursorSeconds = now;
+  redrawWaveforms();
+}
+function playbackLoop() { cancelAnimationFrame(playFrame); followPlayback(); if (!audioPlayer.paused) playFrame = requestAnimationFrame(playbackLoop); }
+function updateTransport() { const playing = !audioPlayer.paused; $('#play-toggle').textContent = playing ? '❚❚ Pausa' : '▶ Reproducir'; }
+function updateSplitButtons() { $('#make-parts').hidden = !splitPoints.length; $('#clear-splits').hidden = !splitPoints.length; $('#make-parts').textContent = `Crear ${splitPoints.length + 1} partes`; }
+
+// ---------- IDTAG ----------
+const TAG_FIELDS = { title: 'title', artist: 'artist', album: 'album', album_artist: 'album-artist', genre: 'genre', date: 'date', track: 'track', comment: 'comment' };
+let idtagLoadedPath = null; // Archivo cuyos datos están ahora en los campos.
+async function loadIdTags() {
+  const input = idtagFile || currentAudioPath;
+  if (!input || input === idtagLoadedPath) return;
+  idtagLoadedPath = null; idtagCoverFile = '';
+  $('#idtag-file').textContent = input; $('#idtag-cover-file').textContent = 'Si no eliges otra, se conserva la carátula que tenga el archivo.';
+  $('#idtag-cover-image').removeAttribute('src'); $('#idtag-cover-preview').classList.remove('has-image');
+  Object.values(TAG_FIELDS).forEach(id => { $(`#tag-${id}`).value = ''; });
+  try {
+    const { tags } = await window.voiceStudio.readIdTags(input);
+    if (input !== (idtagFile || currentAudioPath)) return;
+    Object.entries(TAG_FIELDS).forEach(([key, id]) => { $(`#tag-${id}`).value = tags[key] || ''; });
+    idtagLoadedPath = input;
+  } catch (error) { setStatus(`No se pudieron leer los IDTAG: ${error.message}`); }
+}
+
+// ---------- zoom de la ventana ----------
+const ZOOM_LEVELS = [.7, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+let zoomLevel = Number(localStorage.getItem('vsvoxi-zoom')) || 1;
+async function setZoom(level) { zoomLevel = level; localStorage.setItem('vsvoxi-zoom', level); $('#zoom-reset').textContent = `${Math.round(level * 100)} %`; try { await window.voiceStudio.setZoom(level); } catch (error) { setStatus(`No se pudo cambiar el zoom: ${error.message}`); } requestAnimationFrame(redrawWaveforms); }
+function stepZoom(direction) { const next = direction > 0 ? ZOOM_LEVELS.find(level => level > zoomLevel + .001) : ZOOM_LEVELS.findLast(level => level < zoomLevel - .001); if (next) setZoom(next); }
 
 async function refreshRuntime() { setStatus('Comprobando el motor…'); try { const [info, status] = await Promise.all([window.voiceStudio.getInfo(), window.voiceStudio.getStatus()]); const connected = Boolean(status.ready); runtimeLabel.textContent = connected ? 'Motor nativo listo' : 'Falta FFmpeg'; connectionLabel.textContent = connected ? 'Motor de voz conectado' : 'Revisar motor de voz'; $('#connection-dot').style.background = connected ? 'var(--green)' : '#f0b45a'; document.querySelector('.sidebar-footer .status-dot').style.background = connected ? 'var(--green)' : '#f0b45a'; $('#connection-dot').style.boxShadow = connected ? '0 0 13px rgba(85, 214, 154, .72)' : '0 0 13px rgba(240, 180, 90, .65)'; $('#source-path').textContent = info.sourceRoot; $('#settings-runtime-state').textContent = connected ? 'Conectado' : 'Pendiente'; $('#settings-source-state').textContent = info.sourceRoot || '—'; $('#settings-projects-state').textContent = info.projectsRoot || '—'; setStatus(connected ? 'Motor listo para generar y editar audio.' : 'No se encuentra FFmpeg: reinstala VS Voxi.'); } catch (error) { runtimeLabel.textContent = 'Puente no disponible'; connectionLabel.textContent = 'Error de conexión'; $('#settings-runtime-state').textContent = 'Error'; $('#settings-source-state').textContent = 'No disponible'; $('#settings-projects-state').textContent = 'No disponible'; setStatus(error.message); } }
 function updateSttEngineUI() { const whisperCpp = $('#stt-engine').value === 'whispercpp'; $('#stt-runtime-label').hidden = !whisperCpp; $('#stt-select-runtime').hidden = !whisperCpp; $('#stt-model').placeholder = whisperCpp ? 'Ej.: ggml-small.bin o ruta al modelo' : 'Ej.: small o ruta a la carpeta del modelo'; $('#stt-select-model').textContent = whisperCpp ? 'Seleccionar modelo Whisper.cpp' : 'Usar modelo local de faster-whisper'; }
@@ -210,18 +309,18 @@ function projectCell(value) { const cell = document.createElement('div'); cell.c
 function createProjectRow(project) { const row = document.createElement('div'); row.className = 'project-row'; const name = document.createElement('div'); name.className = 'project-name'; const title = document.createElement('strong'); title.textContent = project.projectName || 'Proyecto sin nombre'; const date = document.createElement('small'); date.textContent = formatProjectDate(project.updatedAt); name.append(title, date); row.appendChild(name); row.appendChild(projectCell(formatTime(project.duration || 0))); row.appendChild(projectCell(project.system)); row.appendChild(projectCell(project.voice)); const actions = document.createElement('div'); actions.className = 'project-actions'; const open = projectIconButton('open', 'Abrir proyecto'); open.addEventListener('click', () => openSavedProject(project.filePath)); const remove = projectIconButton('delete', 'Borrar proyecto'); remove.addEventListener('click', () => deleteSavedProject(project)); actions.append(open, remove); row.appendChild(actions); return row; }
 async function refreshProjects() { const list = $('#projects-list'); const empty = $('#projects-empty'); if (!list || !empty) return; list.replaceChildren(); try { const projects = await window.voiceStudio.listProjects(); projects.forEach(project => list.appendChild(createProjectRow(project))); empty.hidden = projects.length > 0; setStatus(projects.length ? `${projects.length} proyecto(s) local(es) encontrado(s).` : 'No hay proyectos guardados localmente.'); } catch (error) { empty.hidden = false; setStatus(`No se pudieron cargar los proyectos: ${error.message}`); } }
 async function openSavedProject(filePath) { try { const result = await window.voiceStudio.openProject(filePath); if (result.canceled) return; currentProject = result.data; $('#project-name-input').value = result.data.project_name || ''; updateProjectLabel(result.filePath); await loadProjectAudio(currentProject); showScreen('editor'); setStatus(`Proyecto abierto: ${result.data.project_name || result.filePath}`); } catch (error) { setStatus(`No se pudo abrir el proyecto: ${error.message}`); } }
-async function deleteSavedProject(project) { if (!window.confirm(`¿Borrar el proyecto "${project.projectName}" y sus audios?`)) return; try { await window.voiceStudio.deleteProject(project.filePath); const current = currentProjectFilePath && project.filePath && String(project.filePath).toLowerCase() === String(currentProjectFilePath).toLowerCase(); if (current) { currentProject = null; resetEditor(); updateProjectLabel(); } await refreshProjects(); setStatus(`Proyecto borrado: ${project.projectName}`); } catch (error) { setStatus(`No se pudo borrar el proyecto: ${error.message}`); } }
+async function deleteSavedProject(project) { if (!window.confirm(`¿Borrar el proyecto "${project.projectName}" y sus audios?`)) return; try { await window.voiceStudio.deleteProject(project.filePath); const current = currentProjectFilePath && project.filePath && String(project.filePath).toLowerCase() === String(currentProjectFilePath).toLowerCase(); if (current) { currentProject = null; resetEditor(); renderTakes(); updateProjectLabel(); } await refreshProjects(); setStatus(`Proyecto borrado: ${project.projectName}`); } catch (error) { setStatus(`No se pudo borrar el proyecto: ${error.message}`); } }
 function focusEditor(tab = 'effects') { showScreen('editor'); $(`[data-editor-tab="${tab}"]`)?.click(); requestAnimationFrame(redrawWaveforms); }
 function focusClone() { showScreen('clone'); }
 function setEditorMode(mode) { editorMode = mode; ['cursor', 'select', 'cut'].forEach(name => $(`#${name}-tool`)?.classList.toggle('active-tool', name === mode)); waveformCanvas.style.cursor = mode === 'cursor' ? 'default' : 'crosshair'; }
 function ratioAt(canvas, event) { const rect = canvas.getBoundingClientRect(); return Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)); }
 
-$('#new-project').addEventListener('click', async () => { await window.voiceStudio.newProject(); currentProject = projectTemplate(); $('#project-name-input').value = ''; currentAudioPath = null; audioPlayer.removeAttribute('src'); audioPlayer.classList.remove('ready'); $('#reveal-output').disabled = true; updateProjectLabel(); generationState.textContent = 'Proyecto nuevo'; resetEditor(); showScreen('generation'); setStatus('Proyecto nuevo preparado. Escribe un nombre y pulsa Guardar.'); });
+$('#new-project').addEventListener('click', async () => { await window.voiceStudio.newProject(); currentProject = projectTemplate(); $('#project-name-input').value = ''; renderTakes(); currentAudioPath = null; audioPlayer.removeAttribute('src'); audioPlayer.classList.remove('ready'); $('#reveal-output').disabled = true; updateProjectLabel(); generationState.textContent = 'Proyecto nuevo'; resetEditor(); showScreen('generation'); setStatus('Proyecto nuevo preparado. Escribe un nombre y pulsa Guardar.'); });
 $('#project-modal-confirm').addEventListener('click', () => { const withName = !$('#project-modal-name-label').hidden; const name = withName ? $('#project-modal-name').value.trim() : ''; if (withName && !name) { $('.project-modal').classList.add('invalid'); $('#project-modal-message').textContent = 'Si no hay nombre no se guarda'; $('#project-modal-name').focus(); return; } closeProjectModal({ confirmed: true, name }); });
 $('#project-modal-cancel').addEventListener('click', () => closeProjectModal({ confirmed: false }));
 $('#project-modal-name').addEventListener('keydown', event => { if (event.key === 'Enter') $('#project-modal-confirm').click(); if (event.key === 'Escape') $('#project-modal-cancel').click(); });
 async function requestProjectName() { const result = await openProjectModal({ title: 'Guardar proyecto', message: 'Si no hay nombre no se guarda', showName: true, confirmText: 'Guardar', defaultName: $('#project-name-input').value.trim() }); return result?.confirmed ? String(result.name || '').trim() : ''; }
-$('#save-project').addEventListener('click', async () => { let projectName = ''; try { if (!window.voiceStudio?.saveProject) return setStatus('El guardado requiere iniciar VS Voxi desde su ejecutable.'); if (!currentProject) currentProject = projectTemplate(); projectName = $('#project-name-input').value.trim(); if (!currentProjectFilePath && !projectName) { projectName = await requestProjectName(); if (!projectName) return; $('#project-name-input').value = projectName; } if (projectName) currentProject.project_name = projectName; let result = await window.voiceStudio.saveProject(currentProject); if (result.conflict) { const overwrite = await openProjectModal({ title: 'Proyecto ya existente', message: `No es por nada pero el proyecto ${projectName} ya lo estas usando.\n¿Estas seguro que lo quieres sobreescribir?`, boldWord: 'sobreescribir', showCancel: true, confirmText: 'Sobreescribir', cancelText: 'Cancelar' }); if (!overwrite?.confirmed) { setStatus('Guardado cancelado.'); return; } result = await window.voiceStudio.saveProject({ ...currentProject, __overwrite: true }); } if (result.canceled) return; currentProject = result.data; projectName = currentProject.project_name || projectName; $('#project-name-input').value = projectName; updateProjectLabel(result.filePath); await refreshProjects(); setStatus(`Proyecto guardado localmente: ${result.filePath}`); await openProjectModal({ title: 'Guardado correcto', message: `Proyecto ${projectName} Guardado correctamente`, confirmText: 'Aceptar', kind: 'success' }); } catch (error) { const detail = error?.message || String(error); setStatus(`No se pudo guardar el proyecto: ${detail}`); await openProjectModal({ title: 'Error al guardar', message: `El proyecto ${projectName || 'sin nombre'} ha generado el error ${detail} al guardar.`, confirmText: 'Aceptar', kind: 'error' }); } });
+$('#save-project').addEventListener('click', async () => { let projectName = ''; try { if (!window.voiceStudio?.saveProject) return setStatus('El guardado requiere iniciar VS Voxi desde su ejecutable.'); if (!currentProject) currentProject = projectTemplate(); projectName = $('#project-name-input').value.trim(); if (!currentProjectFilePath && !projectName) { projectName = await requestProjectName(); if (!projectName) return; $('#project-name-input').value = projectName; } if (projectName) currentProject.project_name = projectName; let result = await window.voiceStudio.saveProject(currentProject); if (result.conflict) { const overwrite = await openProjectModal({ title: 'Proyecto ya existente', message: `No es por nada pero el proyecto ${projectName} ya lo estas usando.\n¿Estas seguro que lo quieres sobreescribir?`, boldWord: 'sobreescribir', showCancel: true, confirmText: 'Sobreescribir', cancelText: 'Cancelar' }); if (!overwrite?.confirmed) { setStatus('Guardado cancelado.'); return; } result = await window.voiceStudio.saveProject({ ...currentProject, __overwrite: true }); } if (result.canceled) return; currentProject = result.data; projectName = currentProject.project_name || projectName; $('#project-name-input').value = projectName; updateProjectLabel(result.filePath); await refreshProjects(); renderTakes(); const lost = result.skipped?.length ? ` No se han incluido estas tomas porque su audio ya no existe: ${result.skipped.join(', ')}.` : ''; setStatus(`Proyecto guardado localmente: ${result.filePath}`); await openProjectModal({ title: 'Guardado correcto', message: `Proyecto ${projectName} guardado en ${result.filePath}.${lost}`, confirmText: 'Aceptar', kind: 'success' }); } catch (error) { const detail = error?.message || String(error); setStatus(`No se pudo guardar el proyecto: ${detail}`); await openProjectModal({ title: 'Error al guardar', message: `El proyecto ${projectName || 'sin nombre'} ha generado el error ${detail} al guardar.`, confirmText: 'Aceptar', kind: 'error' }); } });
 $('#open-project').addEventListener('click', () => showScreen('projects'));
 $('#reveal-output').addEventListener('click', () => { if (currentAudioPath) window.voiceStudio.revealOutput(currentAudioPath).catch(error => setStatus(error.message)); });
 $('#check-runtime').addEventListener('click', refreshRuntime);
@@ -319,27 +418,82 @@ EQ_BANDS.forEach(band => $(`#${band.id}`)?.addEventListener('input', () => { upd
 [['clone-rate', 'clone-rate-value', '%'], ['clone-pitch', 'clone-pitch-value', 'Hz'], ['clone-volume', 'clone-volume-value', '%']].forEach(([input, output, suffix]) => { $(`#${input}`)?.addEventListener('input', event => setRangeOutput(output, event.target.value, suffix)); });
 
 $('#clear-selection').addEventListener('click', () => { selectionStart = null; selectionEnd = null; redrawWaveforms(); });
-$('#add-cut').addEventListener('click', () => { if (selectionStart === null || selectionEnd === null || Math.abs(selectionEnd - selectionStart) < .02) return setStatus('Selecciona un tramo de la onda antes de añadir un recorte.'); cutSegments.push([Math.min(selectionStart, selectionEnd), Math.max(selectionStart, selectionEnd)]); cutSegments.sort((a, b) => a[0] - b[0]); selectionStart = null; selectionEnd = null; redrawWaveforms(); setStatus('Recorte marcado en rojo.'); });
+$('#add-cut').addEventListener('click', () => { if (selectionStart === null || selectionEnd === null || Math.abs(selectionEnd - selectionStart) < .02) return setStatus('Selecciona un tramo de la onda antes de añadir un recorte.'); cutSegments.push([Math.min(selectionStart, selectionEnd), Math.max(selectionStart, selectionEnd)]); cutSegments.sort((a, b) => a[0] - b[0]); selectionStart = null; selectionEnd = null; redrawWaveforms(); setStatus('Recorte marcado en rojo: al reproducir se salta. Pulsa «Aplicar edición» para eliminarlo del audio.'); });
 $('#undo-cut').addEventListener('click', () => { cutSegments.pop(); redrawWaveforms(); setStatus('Último recorte deshecho.'); });
 $('#clear-cuts').addEventListener('click', () => { cutSegments = []; redrawWaveforms(); setStatus('Recortes limpiados.'); });
+$('#clear-splits').addEventListener('click', () => { splitPoints = []; redrawWaveforms(); setStatus('Divisiones quitadas.'); });
 ['cursor', 'select', 'cut'].forEach(mode => $(`#${mode}-tool`).addEventListener('click', () => setEditorMode(mode)));
-function splitAtCursor() { if (!waveformDuration) return setStatus('Genera o abre un audio antes de dividirlo.'); const point = selectionStart !== null && selectionEnd !== null ? Math.max(selectionStart, selectionEnd) : cursorSeconds; if (point <= .02 || point >= waveformDuration - .02) return setStatus('Coloca el cursor dentro de la onda para dividir.'); if (!splitPoints.some(value => Math.abs(value - point) < .02)) splitPoints.push(point); splitPoints.sort((a, b) => a - b); cursorSeconds = point; redrawWaveforms(); setStatus(`División marcada en ${formatTime(point)}. Puedes añadir más con S.`); }
-$('#split-audio').addEventListener('click', async () => { if (!currentAudioPath || !splitPoints.length) return splitAtCursor(); const button = $('#split-audio'); button.disabled = true; try { setStatus('Generando partes del audio…'); const result = await window.voiceStudio.splitAudio({ input_path: currentAudioPath, duration: waveformDuration, split_points: splitPoints, name: 'audio_dividido' }); let firstTake = null; result.files.forEach((file, index) => { const take = addAudioTake(file, { name: `Parte ${index + 1} de audio`, cuts: [] }); if (!firstTake) firstTake = take; }); if (firstTake) { currentProject.active_take_id = firstTake.id; await loadAudioInEditor(result.files[0].path, result.files[0].url, `${result.files.length} partes generadas`); } setStatus(`Audio dividido en ${result.files.length} tomas. Pulsa Guardar para conservarlas.`); } catch (error) { setStatus(error.message); } finally { button.disabled = false; } });
-$('#play-selection').addEventListener('click', () => { if (!currentAudioPath) return setStatus('No hay audio cargado.'); const start = selectionStart === null ? 0 : Math.min(selectionStart, selectionEnd); const end = selectionEnd === null ? waveformDuration : Math.max(selectionStart, selectionEnd); audioPlayer.currentTime = start; audioPlayer.dataset.selectionEnd = end; audioPlayer.play(); });
+function splitAtCursor() { if (!waveformDuration) return setStatus('Genera o abre un audio antes de dividirlo.'); const point = selectionStart !== null && selectionEnd !== null ? Math.max(selectionStart, selectionEnd) : cursorSeconds; if (point <= .02 || point >= waveformDuration - .02) return setStatus('Coloca el cursor dentro de la onda para dividir.'); if (!splitPoints.some(value => Math.abs(value - point) < .02)) splitPoints.push(point); splitPoints.sort((a, b) => a - b); cursorSeconds = point; redrawWaveforms(); setStatus(`División marcada en ${formatTime(point)}. Reproducir se detiene al final de cada parte. Pulsa «Crear partes» para separarlas.`); }
+$('#split-audio').addEventListener('click', splitAtCursor);
+$('#make-parts').addEventListener('click', async () => {
+  if (cutSegments.length) return setStatus('Tienes recortes sin aplicar. Pulsa «Aplicar edición y crear toma» y divide después.');
+  const button = $('#make-parts'); button.disabled = true;
+  try {
+    setStatus('Generando partes del audio…');
+    const result = await window.voiceStudio.splitAudio({ input_path: currentAudioPath, duration: waveformDuration, split_points: splitPoints, name: 'audio_dividido' });
+    const takes = result.files.map((file, index) => addAudioTake(file, { name: `Parte ${index + 1} de ${result.files.length}` }));
+    await openTake(takes[0], `${result.files.length} partes generadas`);
+    setStatus(`Audio dividido en ${result.files.length} partes. Las tienes en «Tomas del proyecto»; pulsa Guardar para conservarlas.`);
+  } catch (error) { setStatus(error.message); } finally { button.disabled = false; }
+});
+$('#play-toggle').addEventListener('click', togglePlay);
+$('#play-stop').addEventListener('click', stopPlay);
+['play', 'pause', 'ended'].forEach(name => audioPlayer.addEventListener(name, updateTransport));
+audioPlayer.addEventListener('play', playbackLoop);
+audioPlayer.addEventListener('ended', () => { playUntil = null; });
 audioPlayer.addEventListener('play', () => { activateLiveFx().catch(error => setStatus(`Audio en tiempo real no disponible: ${error.message}`)); });
-audioPlayer.addEventListener('timeupdate', () => { cursorSeconds = audioPlayer.currentTime || 0; if (audioPlayer.dataset.selectionEnd && cursorSeconds >= Number(audioPlayer.dataset.selectionEnd)) { audioPlayer.pause(); delete audioPlayer.dataset.selectionEnd; } redrawWaveforms(); });
-$('#apply-edit').addEventListener('click', async () => { if (!currentAudioPath) return setStatus('Genera o abre un audio antes de editarlo.'); const button = $('#apply-edit'); button.disabled = true; setStatus('Aplicando volumen, recortes y efectos configurados con FFmpeg…'); try { const result = await window.voiceStudio.renderAudio({ input_path: currentAudioPath, duration: waveformDuration, cuts: cutSegments, volume: Number($('#edit-volume').value), effect: $('#effect-preset').value, fx: currentFxConfig(), name: 'audio_edit' }); await loadAudioInEditor(result.path, result.url, `${Math.round(result.bytes / 1024)} KB editado`); registerEditedTake(result); cutSegments = []; selectionStart = null; selectionEnd = null; setStatus('Edición aplicada y registrada como nueva toma.'); } catch (error) { setStatus(error.message); } finally { button.disabled = false; } });
+audioPlayer.addEventListener('timeupdate', followPlayback);
+audioPlayer.addEventListener('seeked', () => { if (audioPlayer.paused) { cursorSeconds = audioPlayer.currentTime || 0; redrawWaveforms(); } });
+$('#apply-edit').addEventListener('click', async () => {
+  if (!currentAudioPath) return setStatus('Genera o abre un audio antes de editarlo.');
+  const button = $('#apply-edit'); button.disabled = true; setStatus('Aplicando volumen, recortes y efectos configurados con FFmpeg…');
+  try {
+    const cuts = cutSegments.slice(); const volume = Number($('#edit-volume').value); const effect = $('#effect-preset').value; const config = currentFxConfig();
+    const result = await window.voiceStudio.renderAudio({ input_path: currentAudioPath, duration: waveformDuration, cuts, volume, effect, fx: config, name: 'audio_edit' });
+    await loadAudioInEditor(result.path, result.url, `${Math.round(result.bytes / 1024)} KB editado`);
+    registerEditedTake(result, cuts, { effect, volume, config });
+    resetFxControls(); // El audio nuevo ya los lleva: si siguieran puestos se oirían dos veces.
+    setStatus(cuts.length ? `Edición aplicada: ${cuts.length} recorte(s) eliminado(s) del audio. La toma anterior sigue en la lista.` : 'Edición aplicada y registrada como nueva toma.');
+  } catch (error) { setStatus(error.message); } finally { button.disabled = false; }
+});
 
 function wireWaveCanvas(canvas, compact = false) {
-  canvas.addEventListener('pointerdown', event => { if (!waveformDuration) return; canvas.setPointerCapture(event.pointerId); dragStart = ratioAt(canvas, event) * waveformDuration; if (compact || editorMode === 'cursor') { cursorSeconds = dragStart; audioPlayer.currentTime = cursorSeconds; redrawWaveforms(); return; } selectionStart = dragStart; selectionEnd = dragStart; redrawWaveforms(); });
+  canvas.addEventListener('pointerdown', event => { if (!waveformDuration) return; canvas.setPointerCapture(event.pointerId); dragStart = ratioAt(canvas, event) * waveformDuration; if (compact || editorMode === 'cursor') { const range = selectionRange(); if (range && (dragStart < range[0] || dragStart > range[1])) { selectionStart = null; selectionEnd = null; } seekTo(dragStart); return; } selectionStart = dragStart; selectionEnd = dragStart; redrawWaveforms(); });
   canvas.addEventListener('pointermove', event => { if (compact || dragStart === null || editorMode === 'cursor') return; selectionEnd = ratioAt(canvas, event) * waveformDuration; redrawWaveforms(); });
-  canvas.addEventListener('pointerup', event => { if (compact) { dragStart = null; return; } if (dragStart === null) return; if (editorMode !== 'cursor') { selectionEnd = ratioAt(canvas, event) * waveformDuration; if (editorMode === 'cut' && selectionStart !== null && selectionEnd !== null && Math.abs(selectionEnd - selectionStart) >= .02) { cutSegments.push([Math.min(selectionStart, selectionEnd), Math.max(selectionStart, selectionEnd)]); cutSegments.sort((a, b) => a[0] - b[0]); selectionStart = null; selectionEnd = null; setStatus('Recorte marcado directamente desde la onda.'); } } dragStart = null; redrawWaveforms(); });
+  canvas.addEventListener('pointerup', event => { if (compact) { dragStart = null; return; } if (dragStart === null) return; if (editorMode !== 'cursor') { selectionEnd = ratioAt(canvas, event) * waveformDuration; if (editorMode === 'cut' && selectionStart !== null && selectionEnd !== null && Math.abs(selectionEnd - selectionStart) >= .02) { cutSegments.push([Math.min(selectionStart, selectionEnd), Math.max(selectionStart, selectionEnd)]); cutSegments.sort((a, b) => a[0] - b[0]); selectionStart = null; selectionEnd = null; setStatus('Recorte marcado en rojo: al reproducir se salta. Pulsa «Aplicar edición» para eliminarlo del audio.'); } } dragStart = null; redrawWaveforms(); });
 }
 wireWaveCanvas(waveformCanvas); wireWaveCanvas(previewCanvas, true);
-document.addEventListener('keydown', event => { if (event.key.toLowerCase() === 's' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { event.preventDefault(); splitAtCursor(); } });
+document.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey) {
+    if (event.key === '+' || event.key === '=') { event.preventDefault(); stepZoom(1); }
+    else if (event.key === '-') { event.preventDefault(); stepZoom(-1); }
+    else if (event.key === '0') { event.preventDefault(); setZoom(1); }
+    return;
+  }
+  if (event.altKey || currentScreen !== 'editor' || document.querySelector('dialog[open]') || !$('#project-modal').hidden) return;
+  const target = document.activeElement?.tagName;
+  if (['INPUT', 'TEXTAREA', 'SELECT', 'AUDIO'].includes(target) && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox') return;
+  if (event.key.toLowerCase() === 's') { event.preventDefault(); splitAtCursor(); }
+  // En un botón o una casilla, la barra espaciadora conserva su función normal.
+  else if (event.key === ' ' && target !== 'BUTTON' && target !== 'SUMMARY' && document.activeElement.type !== 'checkbox') { event.preventDefault(); togglePlay(); }
+});
+$('#zoom-out').addEventListener('click', () => stepZoom(-1)); $('#zoom-in').addEventListener('click', () => stepZoom(1)); $('#zoom-reset').addEventListener('click', () => setZoom(1));
+$('#open-audio').addEventListener('click', async () => { try { const result = await window.voiceStudio.selectAudioFile({ title: 'Abrir audio en el editor' }); if (result.canceled) return; await loadAudioInEditor(result.filePath, window.voiceStudio.toUrl(result.filePath), 'Audio abierto'); addAudioTake({ path: result.filePath }, { name: result.filePath.split(/[\\/]/).pop() }); setStatus('Audio abierto en el editor.'); } catch (error) { setStatus(`No se pudo abrir el audio: ${error.message}`); } });
 
 $$('.editor-tab').forEach(tab => tab.addEventListener('click', () => { $$('.editor-tab').forEach(item => item.classList.toggle('active', item === tab)); $$('.editor-tab-panel').forEach(panel => panel.classList.toggle('active', panel.dataset.editorPanel === tab.dataset.editorTab)); }));
-$('#effect-preset').addEventListener('change', event => { const preset = event.target.value; [['radio', 'fx-radio-enabled'], ['echo', 'fx-echo-enabled'], ['robot', 'fx-robot-enabled'], ['bitcrusher', 'fx-crusher-enabled']].forEach(([name, id]) => { if (preset === name) $(`#${id}`).checked = true; }); $('#fx-summary').textContent = preset === 'custom' ? 'Cadena manual: combina módulos y ajusta cada control.' : `Preset seleccionado: ${event.target.options[event.target.selectedIndex].text}. Puedes afinarlo con los controles.`; rebuildLiveFx(); });
+const FX_MODULES = { radio: 'fx-radio-enabled', echo: 'fx-echo-enabled', robot: 'fx-robot-enabled', bitcrusher: 'fx-crusher-enabled' };
+function setFxControl(id, value) { const input = $(`#${id}`); input.value = value; input.dispatchEvent(new Event('input')); }
+function applyPreset() {
+  const select = $('#effect-preset'); const preset = select.value;
+  // Cada preset sustituye al anterior; para combinar varios están las casillas.
+  if (preset !== 'custom') Object.entries(FX_MODULES).forEach(([name, id]) => { $(`#${id}`).checked = preset === name; });
+  if (preset === 'none') { $('#fx-eq-enabled').checked = false; setFxControl('fx-metal', 0); }
+  $('#fx-summary').textContent = preset === 'none' ? 'Sin efectos.' : preset === 'custom' ? 'Cadena manual: combina módulos y ajusta cada control.' : `Preset seleccionado: ${select.options[select.selectedIndex].text}. Ajusta la fuerza con Intensidad.`;
+  rebuildLiveFx();
+}
+function resetFxControls() { $('#effect-preset').value = 'none'; applyPreset(); setFxControl('edit-volume', 0); setFxControl('fx-intensity', 100); }
+$('#effect-preset').addEventListener('change', applyPreset);
+Object.values(FX_MODULES).forEach(id => $(`#${id}`).addEventListener('change', () => { if ($('#effect-preset').value !== 'warm') $('#effect-preset').value = 'custom'; }));
 $$('#fx-radio-enabled, #fx-echo-enabled, #fx-robot-enabled, #fx-crusher-enabled, #fx-eq-enabled').forEach(input => input.addEventListener('change', rebuildLiveFx));
 $('#live-fx-enabled').addEventListener('change', rebuildLiveFx);
 
@@ -348,9 +502,22 @@ $('#fusion-add').addEventListener('click', async () => { const result = await wi
 $('#fusion-run').addEventListener('click', async () => { const files = fusionFiles.length ? fusionFiles : (currentAudioPath ? [currentAudioPath] : []); if (files.length < 2) return setStatus('Selecciona al menos dos audios para fusionar.'); try { const result = await window.voiceStudio.mergeAudio({ input_paths: files, mode: $('#fusion-mode').value, name: $('#fusion-name').value }); await loadAudioInEditor(result.path, result.url, 'Audio fusionado'); addAudioTake(result, { name: 'Fusión de audios' }); setStatus('Fusión creada como nueva toma.'); } catch (error) { setStatus(error.message); } });
 $('#conversion-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Seleccionar audio para convertir' }); if (!result.canceled) { conversionFile = result.filePath; $('#conversion-file').textContent = conversionFile; } });
 $('#conversion-run').addEventListener('click', async () => { const input = conversionFile || currentAudioPath; if (!input) return setStatus('Selecciona o genera un audio para convertirlo.'); try { const result = await window.voiceStudio.convertAudio({ input_path: input, profile: $('#conversion-format').value, name: $('#conversion-name').value }); if (result.canceled) return setStatus('Conversión cancelada.'); await loadAudioInEditor(result.path, result.url, 'Audio convertido'); addAudioTake(result, { name: 'Conversión de audio' }); setStatus('Conversión creada como nueva toma.'); } catch (error) { setStatus(error.message); } });
-$('#idtag-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Seleccionar audio para IDTAG' }); if (!result.canceled) { idtagFile = result.filePath; $('#idtag-file').textContent = idtagFile; } });
+$('#idtag-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Seleccionar audio para IDTAG' }); if (!result.canceled) { idtagFile = result.filePath; await loadIdTags(); } });
+$('[data-editor-tab="idtag"]').addEventListener('click', loadIdTags);
 $('#idtag-cover-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectImageFile({ title: 'Seleccionar carátula IDTAG' }); if (!result.canceled) { idtagCoverFile = result.filePath; $('#idtag-cover-file').textContent = idtagCoverFile; $('#idtag-cover-image').src = result.url; $('#idtag-cover-preview').classList.add('has-image'); } });
-$('#idtag-run').addEventListener('click', async () => { const input = idtagFile || currentAudioPath; if (!input) return setStatus('Selecciona o genera un audio para editar sus IDTAG.'); const tags = { title: $('#tag-title').value, artist: $('#tag-artist').value, album: $('#tag-album').value, album_artist: $('#tag-album-artist').value, genre: $('#tag-genre').value, date: $('#tag-date').value, track: $('#tag-track').value, comment: $('#tag-comment').value }; try { const result = await window.voiceStudio.writeIdTags({ input_path: input, cover_path: idtagCoverFile, tags, name: 'audio_idtag' }); await loadAudioInEditor(result.path, result.url, 'IDTAG guardados'); addAudioTake(result, { name: 'Audio con IDTAG' }); setStatus(idtagCoverFile ? 'Metadatos y carátula guardados como nueva toma.' : 'Metadatos IDTAG guardados como nueva toma.'); } catch (error) { setStatus(error.message); } });
+$('#idtag-run').addEventListener('click', async () => {
+  const input = idtagFile || currentAudioPath; if (!input) return setStatus('Selecciona o genera un audio para editar sus IDTAG.');
+  const tags = Object.fromEntries(Object.entries(TAG_FIELDS).map(([key, id]) => [key, $(`#tag-${id}`).value]));
+  const button = $('#idtag-run'); button.disabled = true;
+  try {
+    const result = await window.voiceStudio.writeIdTags({ input_path: input, cover_path: idtagCoverFile, tags, in_place: true, clear_empty: idtagLoadedPath === input });
+    // Si el proyecto ya guardó una copia de esta toma, al guardar de nuevo se actualiza con los datos nuevos.
+    const take = input === currentAudioPath && currentProject?.takes.find(item => item.id === currentProject.active_take_id);
+    if (take?.clean_audio && !take._source_path && (await takeAudioPath(take)) !== input) take._source_path = input;
+    idtagLoadedPath = input;
+    setStatus(`${idtagCoverFile ? 'Metadatos y carátula guardados' : 'Metadatos guardados'} en el mismo archivo: ${result.path}`);
+  } catch (error) { setStatus(error.message); } finally { button.disabled = false; }
+});
 
 async function refreshCloneProfiles(selectName = '') {
   try {
@@ -400,4 +567,5 @@ $('#export-audio-top').addEventListener('click', async () => {
 $$('.nav-item[data-screen]').forEach(item => item.addEventListener('click', () => { const screen = item.dataset.screen || 'generation'; if (screen === 'editor') focusEditor('effects'); else if (screen === 'clone') focusClone(); else showScreen(screen); }));
 const resizer = $('#dashboard-resizer'); let resizing = false; resizer.addEventListener('pointerdown', event => { resizing = true; resizer.classList.add('dragging'); resizer.setPointerCapture(event.pointerId); }); resizer.addEventListener('pointermove', event => { if (!resizing) return; const grid = $('.dashboard-grid'); const rect = grid.getBoundingClientRect(); const left = Math.max(420, Math.min(rect.width - 380, event.clientX - rect.left)); grid.style.gridTemplateColumns = `${left}px 8px minmax(300px, 1fr)`; redrawWaveforms(); }); resizer.addEventListener('pointerup', () => { resizing = false; resizer.classList.remove('dragging'); });
 window.addEventListener('resize', redrawWaveforms);
+if (zoomLevel !== 1) setZoom(zoomLevel);
 renderEngineFields(); setRangeOutput('edit-volume-value', 0, '%'); setRangeOutput('clone-rate-value', 0, '%'); setRangeOutput('clone-pitch-value', 0, 'Hz'); setRangeOutput('clone-volume-value', 0, '%'); updateEqOutputs(); updateProjectLabel(); showScreen('generation'); refreshRuntime().finally(() => setTimeout(() => window.__TAURI__?.core?.invoke('app_ready').catch(() => {}), 60)); refreshCloneProfiles();

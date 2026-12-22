@@ -1,19 +1,33 @@
 # Construye y publica los componentes opcionales de VS Voxi en una Release de GitHub.
 # Se lanza al publicar en GitHub una Release con etiqueta components-v<versión> (por ejemplo
-# components-v2.0.0): Releases › Draft a new release › etiqueta nueva sobre la rama tauri › Publish.
-# Los archivos se añaden a esa misma Release al terminar (en torno a una hora).
+# components-v2.0.1): Releases › Draft a new release › etiqueta nueva sobre la rama tauri › Publish.
+# Los archivos se añaden a esa misma Release al terminar.
 #   - qwen: Qwen3-TTS solo con OpenVINO en CPU (voces predefinidas y clonación), sin PyTorch.
 #   - voxi: llama.cpp (CPU x64) y Qwen3-1.7B (GGUF oficial de Qwen) para hablar con Voxi.
-# MeloTTS/OpenVoice y STT siguen preparándose en un equipo con build\build-components.ps1.
+#   - stt: Whisper.cpp y faster-whisper con el modelo small.
+#   - melo: MeloTTS (seis idiomas) y OpenVoice V2, con PyTorch para CPU.
+# En un pull request que cambie los componentes hace lo mismo, con sus pruebas, pero no publica nada.
 name: Componentes
 on:
   release:
     types: [published]
+  pull_request:
+    paths:
+      - .github/workflows/components.yml
+      - build/build-components.ps1
+      - build/build-melo.ps1
+      - build/build-stt.ps1
+      - engine-src/melo/**
+      - engine-src/stt/**
+env:
+  # Release de la que se copian Qwen y Voxi sin reconstruirlos: quien ya los tiene no tiene que volver a
+  # descargarlos. Déjalo vacío ('') para construirlos otra vez con la versión nueva.
+  REUTILIZAR: components-v2.0.0
 permissions:
   contents: write
 jobs:
   components:
-    if: startsWith(github.event.release.tag_name, 'components-v')
+    if: github.event_name == 'pull_request' || startsWith(github.event.release.tag_name, 'components-v')
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
@@ -24,31 +38,87 @@ jobs:
       - uses: actions/setup-python@v5
         id: py311
         with: { python-version: '3.11' }
-      - name: Versión
+      - name: Versión y espacio
         id: version
         shell: pwsh
-        run: '"version=$("${{ github.event.release.tag_name }}".Substring("components-v".Length))" >> $env:GITHUB_OUTPUT'
-      - name: Qwen3-TTS con OpenVINO
-        shell: pwsh
-        env: { HF_HUB_DISABLE_PROGRESS_BARS: '1' }
-        run: ./build/build-qwen-openvino.ps1 -Output D:\qwen-engine -Python311 '${{ steps.py311.outputs.python-path }}'
-      - name: IA de Voxi
-        shell: pwsh
+        env: { TAG: '${{ github.event.release.tag_name }}' }
         run: |
-          $models = 'D:\voxi-model'; New-Item -ItemType Directory -Path $models -Force | Out-Null
-          $base = 'https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main'
-          Invoke-WebRequest "$base/Qwen3-1.7B-Q8_0.gguf" -OutFile "$models\Qwen3-1.7B-Q8_0.gguf"
-          Invoke-WebRequest "$base/LICENSE" -OutFile "$models\LICENSE-Qwen3.txt"
-          ./build/prepare-voxi-module.ps1 -Model "$models\Qwen3-1.7B-Q8_0.gguf" -Version '${{ steps.version.outputs.version }}' -OutputDirectory D:\voxi-module
-          Copy-Item "$models\LICENSE-Qwen3.txt" D:\voxi-module\licenses\
-          # Runtime de Visual C++ junto a llama-server, por si el equipo no lo tiene.
-          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { if (!(Test-Path "D:\voxi-module\runtime\$dll")) { Copy-Item "$env:SystemRoot\System32\$dll" D:\voxi-module\runtime\ } }
-      - name: Empaquetar
-        shell: pwsh
-        run: ./build/build-components.ps1 -Version '${{ steps.version.outputs.version }}' -Engine D:\qwen-engine -Voxi D:\voxi-module -Only qwen,voxi -OutputDirectory D:\components
-      - name: Publicar
+          $version = if ($env:TAG) { $env:TAG.Substring('components-v'.Length) } else { '0.0.0' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          # Se trabaja en el disco con más sitio: MeloTTS necesita unos 20 GB mientras se empaqueta.
+          $drives = Get-PSDrive -PSProvider FileSystem | Where-Object Free | Sort-Object Free -Descending
+          $drives | ForEach-Object { '{0}: {1:N0} GB libres' -f $_.Name, ($_.Free / 1GB) }
+          "work=$($drives[0].Name):\vsvoxi" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Path "$($drives[0].Name):\vsvoxi\qwen-engine" -Force | Out-Null
+      - name: Qwen y Voxi ya publicados
+        if: env.REUTILIZAR != ''
         shell: pwsh
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          $files = Get-ChildItem D:\components -File | ForEach-Object FullName
-          gh release upload '${{ github.event.release.tag_name }}' --repo '${{ github.repository }}' --clobber @files
+          $previous = '${{ steps.version.outputs.work }}\publicado'
+          gh release download $env:REUTILIZAR --repo '${{ github.repository }}' --dir $previous --pattern components.json --pattern 'qwen-*' --pattern 'voxi-*'
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo descargar $env:REUTILIZAR" }
+      - name: Qwen3-TTS con OpenVINO
+        if: env.REUTILIZAR == ''
+        shell: pwsh
+        env: { HF_HUB_DISABLE_PROGRESS_BARS: '1' }
+        run: ./build/build-qwen-openvino.ps1 -Output '${{ steps.version.outputs.work }}\qwen-engine' -Python311 '${{ steps.py311.outputs.python-path }}'
+      - name: IA de Voxi
+        if: env.REUTILIZAR == ''
+        shell: pwsh
+        run: |
+          $work = '${{ steps.version.outputs.work }}'
+          $models = "$work\voxi-model"; New-Item -ItemType Directory -Path $models -Force | Out-Null
+          $base = 'https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main'
+          Invoke-WebRequest "$base/Qwen3-1.7B-Q8_0.gguf" -OutFile "$models\Qwen3-1.7B-Q8_0.gguf"
+          Invoke-WebRequest "$base/LICENSE" -OutFile "$models\LICENSE-Qwen3.txt"
+          ./build/prepare-voxi-module.ps1 -Model "$models\Qwen3-1.7B-Q8_0.gguf" -Version '${{ steps.version.outputs.version }}' -OutputDirectory "$work\voxi-module"
+          Copy-Item "$models\LICENSE-Qwen3.txt" "$work\voxi-module\licenses\"
+          # Runtime de Visual C++ junto a llama-server, por si el equipo no lo tiene.
+          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { if (!(Test-Path "$work\voxi-module\runtime\$dll")) { Copy-Item "$env:SystemRoot\System32\$dll" "$work\voxi-module\runtime\" } }
+      - name: Transcripción (STT)
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        # Carpeta con tilde y espacio, como en muchos equipos: algunos motores nativos fallan con esas rutas.
+        run: ./build/build-stt.ps1 -Output '${{ steps.version.outputs.work }}\Prueba Félix\stt' -Python311 '${{ steps.py311.outputs.python-path }}'
+      - name: MeloTTS y OpenVoice V2
+        # Aunque falle STT, para ver en una sola ejecución los errores de los dos.
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./build/build-melo.ps1 -Output '${{ steps.version.outputs.work }}\Prueba Félix\melo'
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          $work = '${{ steps.version.outputs.work }}'
+          $common = @{ Version = '${{ steps.version.outputs.version }}'; Stt = "$work\Prueba Félix\stt"; HfCache = "$work\Prueba Félix\melo\runtime\hf_cache\hub"; OutputDirectory = "$work\components" }
+          if ($env:REUTILIZAR) {
+            ./build/build-components.ps1 @common -Engine "$work\Prueba Félix\melo" -Only stt,melo -Reuse "$work\publicado"
+          } else {
+            # Los motores de Qwen y Melo tienen carpetas distintas: se juntan en una sola.
+            robocopy "$work\qwen-engine" "$work\Prueba Félix\melo" /E /MOVE /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -gt 7) { throw "robocopy falló (código $LASTEXITCODE)" }
+            ./build/build-components.ps1 @common -Engine "$work\Prueba Félix\melo" -Voxi "$work\voxi-module" -Only qwen,voxi,stt,melo
+          }
+      - name: Comprobar
+        shell: pwsh
+        run: |
+          $folder = '${{ steps.version.outputs.work }}\components'
+          $manifest = Get-Content "$folder\components.json" -Raw | ConvertFrom-Json
+          $ids = ($manifest.components.id | Sort-Object) -join ','
+          if ($ids -ne 'melo,qwen,stt,voxi') { throw "Faltan componentes: solo hay $ids" }
+          foreach ($item in $manifest.components) {
+            foreach ($part in $item.parts) { if ((Get-Item "$folder\$($part.name)").Length -ne $part.size) { throw "$($part.name) no tiene el tamaño del manifiesto" } }
+            '{0} {1}: descarga {2:N2} GB, instalado {3:N2} GB' -f $item.id, $item.version, ($item.size / 1e9), ($item.installedSize / 1e9)
+          }
+      - name: Publicar
+        if: github.event_name == 'release'
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $folder = '${{ steps.version.outputs.work }}\components'
+          $parts = Get-ChildItem $folder -File | Where-Object Name -ne 'components.json' | ForEach-Object FullName
+          gh release upload '${{ github.event.release.tag_name }}' --repo '${{ github.repository }}' --clobber @parts
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudieron subir los componentes' }
+          # components.json, al final: hasta entonces la app sigue usando la Release anterior.
+          gh release upload '${{ github.event.release.tag_name }}' --repo '${{ github.repository }}' --clobber "$folder\components.json"
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo subir components.json' }

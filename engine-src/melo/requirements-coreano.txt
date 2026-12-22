@@ -1,0 +1,3 @@
+# Analizador coreano. Se instala aparte de requirements.txt, en mecab_ko_vendor (ver eunjeon.py).
+python-mecab-ko==1.3.7
+python-mecab-ko-dic==2.1.1.post2

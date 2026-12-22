@@ -91,13 +91,16 @@ def main():
 
     language = LANGUAGE_CODES.get(args.language, args.language).upper()
     model = TTS(language=language, device="cpu")
+    # spk2id no se puede recorrer directamente: sus voces se leen con keys().
     speaker_ids = model.hps.data.spk2id
-    if not speaker_ids:
+    speakers = list(speaker_ids.keys())
+    if not speakers:
         raise RuntimeError(f"MeloTTS no devolvió voces para {language}")
 
-    speaker = args.speaker.strip() or next(iter(speaker_ids))
-    if speaker not in speaker_ids:
-        speaker = next(iter(speaker_ids))
+    # La voz puede ser la de otro idioma o solo «EN»: entonces se usa la primera del idioma elegido.
+    speaker = args.speaker.strip()
+    if speaker not in speakers:
+        speaker = speakers[0]
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)

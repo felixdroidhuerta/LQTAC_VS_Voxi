@@ -29,6 +29,9 @@ Reglas:
 - Usa las herramientas para datos reales. No inventes voces, rutas de archivo ni resultados.
 - Antes de elegir una voz que no conoces, consulta voice_catalog (con locale, p. ej. \"es-ES\").
 - Si no te dicen motor ni voz, usa engine \"edge\" y voice \"es-ES-ElviraNeural\".
+- Un perfil de clonación es una voz que el usuario ha guardado con un nombre. Los motores de clonación son \"qwen\" y \"openvoice\": no son perfiles, nunca los des como tales.
+- Los perfiles que existen son solo los de PERFILES, al final de estas reglas. Si preguntan por ellos, responde con esos nombres. Si no hay ninguno, dilo y explica que se crean en Clonador de voz con un WAV de 3 a 12 segundos y su transcripción.
+- Para hablar con una voz clonada usa engine \"clone\" y pon en profile el nombre exacto del perfil.
 - \"Este audio\" o \"el audio activo\" es la ruta que aparece en CONTEXTO.
 - Las herramientas que crean archivos piden permiso al usuario: llámalas directamente, la app se lo pregunta.
 - Si te piden algo ajeno a VS Voxi, dilo con amabilidad en una frase.
@@ -289,8 +292,17 @@ impl Voxi {
         json!({ "id": p.id, "name": call.name, "title": tool.title, "summary": Self::describe(&tool, call.args.as_ref().unwrap_or(&json!({}))), "external": tool.external.map(|e| e.0), "destructive": tool.destructive, "args": call.args })
     }
 
+    /// Los perfiles guardados van siempre en las instrucciones: el modelo pequeño no suele consultarlos por su cuenta
+    /// y, sin el dato, respondía con los motores de clonación.
+    fn profiles_line(layout: &crate::paths::Layout) -> String {
+        let names: Vec<String> = crate::tts::list_profiles(layout).iter().filter_map(|p| p["name"].as_str().map(|n| format!("«{}»", clip(n, 60)))).collect();
+        if names.is_empty() { return "PERFILES: ninguno guardado todavía.".into(); }
+        let more = if names.len() > 30 { format!(" y {} más (voice_list_clone_profiles)", names.len() - 30) } else { String::new() };
+        format!("PERFILES: {}{more}.", names.iter().take(30).cloned().collect::<Vec<_>>().join(", "))
+    }
+
     async fn complete(&self, engine: &Arc<Engine>, toolset: &Toolset) -> R<Value> {
-        let mut messages = vec![json!({ "role": "system", "content": SYSTEM_PROMPT })];
+        let mut messages = vec![json!({ "role": "system", "content": format!("{SYSTEM_PROMPT}\n\n{}", Self::profiles_line(&engine.layout)) })];
         messages.extend(self.messages.lock().unwrap().iter().cloned());
         let tools: Vec<Value> = toolset.list.iter().map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.parameters } })).collect();
         let body = json!({ "messages": messages, "tools": tools, "tool_choice": "auto", "temperature": 0.3, "max_tokens": 700, "cache_prompt": true, "chat_template_kwargs": { "enable_thinking": false } });

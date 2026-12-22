@@ -56,6 +56,7 @@ $pip = '-m', 'pip', 'install', '--disable-pip-version-check', '--no-cache-dir', 
 Invoke-Checked 'Instalar las dependencias' { & $py @pip -r (Join-Path $source 'requirements.txt') }
 Invoke-Checked 'Instalar MeloTTS y OpenVoice' { & $py @pip "https://github.com/myshell-ai/MeloTTS/archive/$MeloCommit.zip" "https://github.com/myshell-ai/OpenVoice/archive/$OpenVoiceCommit.zip" }
 $site = Join-Path $venv 'Lib\site-packages'
+Invoke-Checked 'Instalar el analizador coreano' { & $py @pip --target (Join-Path $site 'mecab_ko_vendor') -r (Join-Path $source 'requirements-coreano.txt') }
 Copy-Item -LiteralPath (Join-Path $source 'eunjeon.py') -Destination $site
 # setuptools se queda: librosa 0.9.1 usa pkg_resources.
 Invoke-Checked 'Quitar pip' { & $py -m pip uninstall -y pip }

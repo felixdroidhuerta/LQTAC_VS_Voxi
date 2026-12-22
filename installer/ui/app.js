@@ -81,7 +81,7 @@ function welcome() {
   screen(
     update ? 'Actualizar VS Voxi' : 'Bienvenida',
     update ? `Tienes instalada la versión ${escape(status.installed || 'anterior')}. Se instalará la ${escape(status.version)}.${previous}` : `VS Voxi ${escape(status.version)}: genera, clona y transcribe voces, edita audio y deja que te ayude con las herramientas.`,
-    `${status.running ? `<div class="alert">VS Voxi está abierto. Ciérralo, y también Claude o Codex si lo están usando, para poder ${update ? 'actualizarlo' : 'instalarlo'}.</div>` : ''}
+    `${status.running ? openNotice(update ? 'actualizarlo' : 'instalarlo') : ''}
      <ul class="list">
        <li>Programa, FFmpeg y manual <span>${size(status.appSize)}</span></li>
        <li>Clonación, transcripción y mi IA <span>opcionales</span></li>
@@ -89,15 +89,23 @@ function welcome() {
        <li class="keep">Tus proyectos, voces y audios <span>nunca se tocan</span></li>
      </ul>
      <p class="note">Se instala solo para tu usuario y no hace falta ser administrador.</p>`,
-    `<button class="btn link" id="cancel">Cancelar</button><span class="spacer"></span>${status.running ? '<button class="btn" id="retry">Ya lo he cerrado</button>' : ''}<button class="btn primary" id="next" ${status.running ? 'disabled' : ''}>${update ? 'Actualizar' : 'Empezar'}</button>`,
+    `<button class="btn link" id="cancel">Cancelar</button><span class="spacer"></span>${status.running ? '<button class="btn" id="shut">Cerrar VS Voxi</button>' : ''}<button class="btn primary" id="next" ${status.running ? 'disabled' : ''}>${update ? 'Actualizar' : 'Empezar'}</button>`,
   );
-  if (status.running) say('VS Voxi sigue abierto. Ciérralo y pulsa «Ya lo he cerrado».', 'aviso');
+  if (status.running) say('VS Voxi está en marcha. Si quieres, lo cierro yo.', 'aviso');
   on('cancel', close);
-  on('retry', async () => {
-    status.running = await invoke('is_running', { dir: status.dir });
-    welcome();
-  });
+  on('shut', () => shutDown(welcome));
   on('next', folder);
+}
+
+const openNotice = action => `<div class="alert">VS Voxi está en marcha y hay que cerrarlo para poder ${action}. Si no ves su ventana, lo usan Claude o Codex en segundo plano. Guarda antes lo que tengas sin guardar.</div>`;
+
+/** Cierra VS Voxi, también el que usan Claude y Codex, y vuelve a pintar la pantalla. */
+async function shutDown(redraw) {
+  $('shut').disabled = true;
+  try { status.running = await invoke('close_running', { dir: status.dir }); } catch (e) { status.running = true; }
+  redraw();
+  if (status.running) say('No he podido cerrarlo. Sal de Claude y de Codex, también del icono junto al reloj, y prueba otra vez.', 'error');
+  else say('Cerrado. Ya podemos seguir.', 'exito');
 }
 
 async function folder() {
@@ -335,11 +343,11 @@ function goodbye() {
   screen(
     'Desinstalar VS Voxi',
     `Se borrará de <b>${escape(status.dir)}</b>:`,
-    `${status.running ? '<div class="alert">VS Voxi está abierto. Ciérralo, y también Claude o Codex si lo están usando.</div>' : ''}
+    `${status.running ? openNotice('desinstalarlo') : ''}
      <ul class="list">${items.join('')}
        ${status.userData ? `<li class="${keep ? 'keep' : ''}">Tus proyectos, voces y audios <span>${keep ? 'se quedan en la carpeta data' : 'se borrarán'}</span></li>` : ''}</ul>
      ${status.userData ? `<label class="toggle"><input type="checkbox" class="check" id="data" ${choice.deleteData ? 'checked' : ''} />Borrar también mis proyectos, voces y audios</label>` : ''}`,
-    `<button class="btn link" id="cancel">Cancelar</button><span class="spacer"></span>${status.running ? '<button class="btn" id="retry">Ya lo he cerrado</button>' : ''}<button class="btn danger primary" id="go" ${status.running ? 'disabled' : ''}>Desinstalar</button>`,
+    `<button class="btn link" id="cancel">Cancelar</button><span class="spacer"></span>${status.running ? '<button class="btn" id="shut">Cerrar VS Voxi</button>' : ''}<button class="btn danger primary" id="go" ${status.running ? 'disabled' : ''}>Desinstalar</button>`,
   );
   on('data', e => {
     choice.deleteData = e.target.checked;
@@ -347,7 +355,7 @@ function goodbye() {
     if (choice.deleteData) say('¿Seguro? Si los borras no podré recuperarlos.', 'aviso');
   }, 'change');
   on('cancel', close);
-  on('retry', async () => { status.running = await invoke('is_running', { dir: status.dir }); goodbye(); });
+  on('shut', () => shutDown(goodbye));
   on('go', () => remove());
 }
 

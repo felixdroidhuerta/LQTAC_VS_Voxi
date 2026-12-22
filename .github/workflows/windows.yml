@@ -25,6 +25,10 @@ jobs:
         shell: pwsh
         # El script cambia el acceso directo de Chocolatey por el ffmpeg.exe real.
         run: ./build/build-installer.ps1 -Ffmpeg (Get-Command ffmpeg).Source
+      - name: Pruebas del instalador
+        # Después de crear el instalador, porque necesitan su carga (payload).
+        working-directory: installer/src-tauri
+        run: cargo test
       - uses: actions/upload-artifact@v4
         with:
           name: VS_Voxi_Setup

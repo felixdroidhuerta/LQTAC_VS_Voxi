@@ -42,10 +42,15 @@ async fn voxi_con_permisos_y_mcp_externo() {
     assert!(!offered.contains(&"voice_project_delete".to_string()) && !offered.contains(&"voice_save_clone_profile".to_string()));
     assert!(!first["tools"].to_string().contains("cinema_project"));
     assert_eq!(first["chat_template_kwargs"]["enable_thinking"], false);
+    // Los perfiles de clonación reales van siempre en las instrucciones (aquí todavía no hay ninguno).
+    assert!(first["messages"][0]["content"].as_str().unwrap().ends_with("PERFILES: ninguno guardado todavía."));
+    std::fs::create_dir_all(&engine.layout.voices).unwrap();
+    std::fs::write(engine.layout.voices.join("profiles.json"), json!({ "Marta": { "sample": "samples/m.wav" }, "Félix": { "sample": "samples/f.wav" } }).to_string()).unwrap();
 
     let r = voxi.send(&engine, &json!({ "text": "conviértelo" }), emit.clone()).await.unwrap();
     assert!(r["reply"].is_null());
     assert_eq!(r["pending"]["summary"], "Convertir voz.wav a wav_16k");
+    assert!(requests.lock().unwrap().last().unwrap()["messages"][0]["content"].as_str().unwrap().ends_with("PERFILES: «Félix», «Marta»."));
     assert!(voxi.send(&engine, &json!({ "text": "otra" }), emit.clone()).await.unwrap_err().contains("Antes responde"));
     let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": true }), emit.clone()).await.unwrap();
     assert_eq!(r["reply"], "Convertido.");

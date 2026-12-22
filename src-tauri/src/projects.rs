@@ -88,14 +88,23 @@ impl Projects {
         if requested.exists() && !overwrite && current.as_deref() != Some(requested.as_path()) {
             return Ok(json!({ "canceled": false, "conflict": true, "filePath": requested.to_string_lossy(), "projectName": name }));
         }
-        if current.is_none() || overwrite { *current = Some(requested.clone()); }
-        let project_path = current.clone().unwrap();
+        // Con otro nombre se guarda un proyecto nuevo; el que estaba abierto no se toca.
+        let previous = current.clone().filter(|p| *p != requested);
+        let project_path = requested.clone();
         let dir = project_path.parent().unwrap().to_path_buf();
         let assets = dir.join(format!("{}_assets", project_path.file_stem().unwrap().to_string_lossy()));
+        let active = data["active_take_id"].clone();
+        let mut skipped: Vec<String> = Vec::new();
         if let Some(takes) = data.get_mut("takes").and_then(Value::as_array_mut) {
+            // Una toma antigua cuyo archivo ya no existe (se movió o se borró) no debe impedir guardar las demás.
+            let origin = |take: &Value| take["_source_path"].as_str().map(PathBuf::from)
+                .or_else(|| previous.as_ref().zip(take["clean_audio"].as_str()).and_then(|(p, rel)| audio_path(p, rel).or_else(|| Some(p.with_file_name(rel)))));
+            if let Some(lost) = takes.iter().find(|t| t["id"] == active).and_then(origin).filter(|p| !p.exists()) {
+                return err(format!("No se encuentra el audio que tienes abierto: {}. Vuelve a generarlo o abre otra toma.", lost.display()));
+            }
+            takes.retain(|t| { let ok = origin(t).map(|p| p.exists()).unwrap_or(true); if !ok { skipped.push(t["name"].as_str().unwrap_or("Toma sin nombre").to_string()); } ok });
             for take in takes {
-                let Some(source) = take.get("_source_path").and_then(Value::as_str).map(PathBuf::from) else { continue };
-                if !source.exists() { return err(format!("No existe el audio generado: {}", source.display())); }
+                let Some(source) = origin(take) else { continue };
                 let take_dir = assets.join("takes").join(take["id"].as_str().unwrap_or("take_001"));
                 std::fs::create_dir_all(&take_dir).map_err(|e| e.to_string())?;
                 let ext = source.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_else(|| ".mp3".into());
@@ -108,7 +117,8 @@ impl Projects {
         }
         data["updated_at"] = json!(timestamp());
         std::fs::write(&project_path, serde_json::to_string_pretty(&data).unwrap()).map_err(|e| e.to_string())?;
-        Ok(json!({ "canceled": false, "filePath": project_path.to_string_lossy(), "data": data }))
+        *current = Some(project_path.clone());
+        Ok(json!({ "canceled": false, "filePath": project_path.to_string_lossy(), "data": data, "skipped": skipped }))
     }
 
     pub fn open(&self, layout: &Layout, requested: &str) -> R<Value> {
@@ -195,6 +205,28 @@ mod tests {
         *projects.current.lock().unwrap() = None;
         assert_eq!(projects.save(&layout, json!({ "project_format": "tacvs", "project_name": "Mi: proyecto" })).unwrap()["conflict"], true);
         assert!(projects.open(&layout, "/etc/passwd.tacvs").is_err());
+        projects.open(&layout, &path).unwrap();
+        // Otro nombre: proyecto nuevo con sus audios, y el primero sigue en su sitio.
+        let mut renamed = saved["data"].clone();
+        renamed["project_name"] = json!("Copia");
+        let copy = projects.save(&layout, renamed).unwrap();
+        assert!(copy["filePath"].as_str().unwrap().ends_with("Copia.tacvs"));
+        assert!(layout.projects.join("Copia_assets/takes/take_001/clean.mp3").exists());
+        assert!(layout.projects.join("Mi_ proyecto_assets/takes/take_001/clean.mp3").exists());
+        projects.delete(&layout, copy["filePath"].as_str().unwrap()).unwrap();
+        // Una toma antigua sin archivo se omite; si es la activa, se explica.
+        *projects.current.lock().unwrap() = None;
+        let lost = json!({ "id": "take_002", "name": "Perdida", "_source_path": dir.path().join("no.mp3").to_string_lossy() });
+        let mut two = data.clone();
+        two["project_name"] = json!("Dos");
+        two["takes"].as_array_mut().unwrap().push(lost);
+        let r = projects.save(&layout, two.clone()).unwrap();
+        assert_eq!(r["skipped"], json!(["Perdida"]));
+        assert_eq!(r["data"]["takes"].as_array().unwrap().len(), 1);
+        two["project_name"] = json!("Tres");
+        two["active_take_id"] = json!("take_002");
+        assert!(projects.save(&layout, two).unwrap_err().contains("que tienes abierto"));
+        projects.delete(&layout, r["filePath"].as_str().unwrap()).unwrap();
         projects.open(&layout, &path).unwrap();
         assert!(projects.audio_info("../../toma.mp3").is_err());
         assert!(projects.audio_info("Mi_ proyecto_assets/takes/take_001/clean.mp3").is_ok());

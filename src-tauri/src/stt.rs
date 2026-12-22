@@ -31,6 +31,23 @@ pub fn segments(srt: &str) -> Vec<Value> {
     }).collect()
 }
 
+/// Los motores cortan por longitud, a veces a mitad de frase. Se juntan los trozos hasta el final de cada frase.
+pub fn sentences(segs: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut open = false;
+    for seg in segs {
+        let text = seg["text"].as_str().unwrap_or("").trim().to_string();
+        if text.is_empty() { continue; }
+        let ends = text.trim_end_matches(['"', '»', '”', ')']).ends_with(['.', '?', '!', '…']);
+        match out.last_mut() {
+            Some(last) if open && last["text"].as_str().unwrap_or("").chars().count() < 400 => { last["text"] = json!(format!("{} {text}", last["text"].as_str().unwrap_or(""))); }
+            _ => out.push(json!({ "time": seg["time"], "text": text })),
+        }
+        open = !ends;
+    }
+    out
+}
+
 async fn to_wav16(layout: &Layout, source: &Path, work: &Path) -> R<PathBuf> {
     std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
     let wav = work.join(format!("stt_input_{}.wav", now_ms()));
@@ -69,7 +86,9 @@ pub async fn transcribe(layout: &Layout, msg: &Value) -> R<Value> {
             let prefix = work.join(format!("whispercpp_{}", now_ms()));
             let base = executable.parent().unwrap().to_path_buf();
             let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
-            let mut args = vec!["-m".into(), rel(&model, &base), "-f".into(), rel(&wav, &base), "-l".into(), language, "-t".into(), threads.to_string(), "-ng".into(), "-osrt".into(), "-of".into(), rel(&prefix, &base), "-pp".into(), "-ml".into(), "80".into(), "-sow".into()];
+            let mut args = vec!["-m".into(), rel(&model, &base), "-f".into(), rel(&wav, &base), "-l".into(), language.clone(), "-t".into(), threads.to_string(), "-ng".into(), "-osrt".into(), "-of".into(), rel(&prefix, &base), "-pp".into(), "-ml".into(), "80".into(), "-sow".into()];
+            // Una frase inicial bien puntuada anima al modelo a poner comas, puntos e interrogaciones.
+            if language == "es" { args.extend(["--prompt".into(), "Hola, ¿qué tal? Bien, gracias.".into()]); }
             if msg.get("translate").and_then(Value::as_bool) == Some(true) { args.push("-tr".into()); }
             let out = run(&executable, &args, Some(&base), &[], 1800).await;
             let _ = std::fs::remove_file(&wav);
@@ -97,7 +116,7 @@ pub async fn transcribe(layout: &Layout, msg: &Value) -> R<Value> {
     };
     let _ = executable;
     let raw = std::fs::read_to_string(&srt).map_err(|_| "El motor terminó sin generar la transcripción.".to_string())?;
-    let segs = segments(&raw);
+    let segs = sentences(segments(&raw));
     let text = segs.iter().filter_map(|s| s["text"].as_str()).collect::<Vec<_>>().join("\n");
     Ok(json!({ "engine": engine, "text": text, "segments": segs, "text_path": path_str(&srt) }))
 }
@@ -151,6 +170,14 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[0]["time"], "00:00:00");
         assert_eq!(s[1]["text"], "qué tal estás");
+    }
+    #[test]
+    fn une_frases() {
+        let segs = segments("1\n00:00:00,000 --> 00:00:02,000\nHola, esto es una\n\n2\n00:00:02,000 --> 00:00:04,000\nprueba.\n\n3\n00:00:04,000 --> 00:00:05,000\n¿Bien?\n");
+        let out = sentences(segs);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0], json!({ "time": "00:00:00", "text": "Hola, esto es una prueba." }));
+        assert_eq!(out[1]["time"], "00:00:04");
     }
     #[test]
     fn docx_valido() {

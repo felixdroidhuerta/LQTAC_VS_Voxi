@@ -54,6 +54,8 @@
     renderAudio: payload => call('audio:render', payload),
     mergeAudio: payload => call('audio:merge', payload),
     convertAudio: payload => call('audio:convert', payload),
+    readIdTags: inputPath => call('audio:readTags', { input_path: inputPath }),
+    setZoom: level => call('app:zoom', level),
     writeIdTags: payload => call('audio:idtag', payload),
     splitAudio: payload => call('audio:split', payload),
     selectAudioFiles: options => call('audio:selectFiles', options || {}),

@@ -20,7 +20,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 | `engine-src/melo/`, `engine-src/stt/` | Scripts, versiones fijas y lista de modelos de MeloTTS/OpenVoice V2 (PyTorch en CPU) y de `lqtac-faster-whisper.exe`. |
 | `build/` | `build-installer.ps1` (instalador), `build-qwen-openvino.ps1` (componente Qwen desde cero), `prepare-voxi-module.ps1` (IA de Voxi), `build-stt.ps1`, `build-melo.ps1` y `build-components.ps1` (ZIP por partes y `components.json`). |
 | `.github/workflows/` | `windows.yml`: pruebas e instalador en cada push a `tauri`. `components.yml`: construye y publica los componentes al publicar una Release `components-v*`; en un pull request los construye y prueba sin publicar. |
-| `docs/` | `PUBLICAR_COMPONENTES.md`. Hay más contexto en `FUNCIONAMIENTO.md` y `developer.md`. |
+| `docs/` | `manual/` (manual para usuarios: `manual.html` y capturas; `node docs/manual/build.cjs` crea `assets/manual-local.pdf`, que va en el instalador), `MANUAL_TECNICO.md` y `PUBLICAR_COMPONENTES.md`. Hay más contexto en `FUNCIONAMIENTO.md` y `developer.md`. |
 
 ## Estado (22/12/2026)
 - El instalador `VS_Voxi_Setup_2.0.0.exe` se compila en GitHub Actions. Lleva FFmpeg real 9.1, WebView2, el manual y la conexión MCP. El usuario aún no ha confirmado cómo funciona en Windows.
@@ -31,6 +31,10 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 - Medido con Qwen CustomVoice en 2 núcleos: PyTorch 36,4 s; OpenVINO int8 16,7 s.
 - El panel «Última locución» muestra motor, voz, ejecución y tiempo en la generación normal, en el Clonador y en las voces de Voxi.
 
+- 22/12/2026: el usuario probó la 2.0 en Windows (49 de 58 pruebas) y sus fallos se corrigieron en el PR 3: reproducción, recortes, divisiones, efectos, IDTAG en el mismo archivo, carátula al exportar, fusión en dos canales, guardado de proyectos, zoom, frases enteras al transcribir y manual nuevo. Falta que lo repita con el instalador nuevo.
+- «VS Voxi» se lee «Uve Ese Voxi» con voces en español (`tts::speakable`): solo cambia el texto que recibe el motor.
+- Los efectos están dos veces, en `audio.rs` (al guardar) y en `rebuildLiveFx` de `src/app.js` (al escuchar): cámbialos a la vez.
+
 ## Pendiente
 1. Que el usuario pruebe en Windows el instalador, los componentes (Qwen y Voxi), una voz Qwen y una clonación ("OpenVINO · CPU"), y la conversación con Voxi usando el modelo real. Voxi solo se ha probado con un servidor simulado.
 2. Publicar `components-v2.0.1` con los cuatro componentes, siguiendo `docs/PUBLICAR_COMPONENTES.md`. Qwen y Voxi se copian de `components-v2.0.0` (`REUTILIZAR` en `components.yml`). Más adelante, valorar pasar MeloTTS/OpenVoice a OpenVINO.
@@ -39,7 +43,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 
 ## Comprobar
 ```bash
-cd src-tauri && cargo test            # 20 + 3 + 1 + 1 pruebas
+cd src-tauri && cargo test            # 23 + 1 + 3 + 1 + 1 pruebas (necesita ffmpeg)
 test/ui-smoke.sh /tmp/shots           # interfaz real (Linux, xvfb)
 cd installer/src-tauri && cargo test  # necesita payload/ (ver build/build-installer.ps1)
 installer/test/smoke.sh /tmp/inst     # recorrido del instalador (Linux)

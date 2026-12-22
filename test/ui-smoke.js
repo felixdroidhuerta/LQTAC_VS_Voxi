@@ -9,6 +9,38 @@
     await loadAudioInEditor(tone, window.voiceStudio.toUrl(tone), 'Audio de prueba');
     await wait(1500); const playerOk = await new Promise(r => { const a = document.querySelector('#audio-player'); if (a.readyState >= 1) return r(true); a.onloadedmetadata = () => r(true); a.onerror = () => r(false); setTimeout(() => r(a.readyState >= 1), 4000); });
     await step('01-generacion');
+    // Editor: reproducir desde el cursor, pausar y parar, saltar recortes, partes, efectos, IDTAG y proyecto.
+    const $1 = q => document.querySelector(q); const checks = [];
+    const check = (name, value) => { checks.push([name, !!value]); if (!value) console.error('FALLO', name); };
+    const click = async (q, ms = 300) => { $1(q).click(); await wait(ms); };
+    const applied = async previous => until(() => currentAudioPath !== previous && !$1('#apply-edit').disabled);
+    addAudioTake({ path: tone }, { name: 'Original' }); focusEditor('effects'); await wait(400);
+    seekTo(2); await click('#play-toggle', 0); await until(() => audioPlayer.currentTime > 2.1, 3000); check(`reproduce desde el cursor (${audioPlayer.currentTime.toFixed(2)} s)`, audioPlayer.currentTime > 2.1 && audioPlayer.currentTime < 3.5);
+    await click('#play-toggle'); const paused = audioPlayer.currentTime; await wait(300); check('pausa', audioPlayer.paused && Math.abs(audioPlayer.currentTime - paused) < .05 && paused > 2);
+    await click('#play-stop'); check('para y vuelve al principio', audioPlayer.paused && audioPlayer.currentTime < .05);
+    cutSegments = [[.5, 3]]; redrawWaveforms(); seekTo(.2); let inside = 0; const probe = setInterval(() => { if (audioPlayer.currentTime > .65 && audioPlayer.currentTime < 2.9) inside++; }, 20);
+    await click('#play-toggle', 900); clearInterval(probe); check('salta el recorte', inside === 0 && audioPlayer.currentTime >= 2.95); await click('#play-stop');
+    let before = currentAudioPath; await click('#apply-edit', 0); await applied(before); await wait(300);
+    check('el recorte se elimina', Math.abs(waveformDuration - 1.5) < .15 && !cutSegments.length);
+    cursorSeconds = .7; splitAtCursor(); seekTo(0); await click('#play-toggle', 1200); check('se para al final de la parte', audioPlayer.paused && Math.abs(cursorSeconds - .7) < .05);
+    await step('01b-dividir');
+    before = currentAudioPath; await click('#make-parts', 0); await until(() => currentAudioPath !== before && !$1('#make-parts').disabled); await wait(300);
+    check('partes en la lista de tomas', document.querySelectorAll('.take-row').length === 4 && Math.abs(waveformDuration - .7) < .15);
+    document.querySelectorAll('.take-name')[0].click(); await until(() => Math.abs(waveformDuration - 4) < .1); check('abre otra toma', currentAudioPath === tone);
+    const preset = async value => { const s = $1('#effect-preset'); s.value = value; s.dispatchEvent(new Event('change')); await wait(50); };
+    const boxes = () => ['radio', 'echo', 'robot', 'crusher'].filter(k => $1(`#fx-${k}-enabled`).checked).join();
+    await preset('echo'); await preset('robot'); check('un preset sustituye al anterior', boxes() === 'robot'); await click('#play-toggle', 300); await step('01c-efectos'); await click('#play-stop'); await preset('none'); check('sin efecto', boxes() === '');
+    before = currentAudioPath; const mp3 = await window.voiceStudio.renderAudio({ input_path: tone, name: 'para_etiquetar' }); await loadAudioInEditor(mp3.path, mp3.url, 'MP3'); addAudioTake(mp3, { name: 'MP3' });
+    const takes = currentProject.takes.length; await click('[data-editor-tab="idtag"]', 600); $1('#tag-title').value = 'Título de prueba'; await click('#idtag-run', 0); await until(() => !$1('#idtag-run').disabled);
+    const tags = (await window.voiceStudio.readIdTags(mp3.path)).tags; check('IDTAG en el mismo archivo', tags.title === 'Título de prueba' && currentAudioPath === mp3.path && currentProject.takes.length === takes); await step('01d-idtag');
+    $1('#project-name-input').value = 'Prueba de guardado'; currentProject.takes.push({ id: 'take_099', name: 'Perdida', _source_path: '/no/existe.mp3' }); await click('#save-project', 0); await until(() => !$1('#project-modal').hidden);
+    check('guarda el proyecto', $1('#project-modal-title').textContent === 'Guardado correcto' && $1('#project-modal-message').textContent.includes('Perdida')); await step('01e-guardado'); await click('#project-modal-confirm');
+    $1('#project-name-input').value = 'Otro nombre'; await click('#save-project', 0); await until(() => !$1('#project-modal').hidden); check('guarda con otro nombre', currentProjectFilePath.endsWith('Otro_nombre.tacvs') || currentProjectFilePath.endsWith('Otro nombre.tacvs')); await click('#project-modal-confirm');
+    focusEditor('effects'); await setZoom(1.25); await wait(400); await step('01f-zoom'); check('zoom', $1('#zoom-reset').textContent === '125 %'); await setZoom(1.5); await wait(400); await step('01g-zoom150'); showScreen('generation'); await wait(300); await step('01h-generacion150'); check('sin desbordar al 150 %', document.documentElement.scrollWidth <= innerWidth && $1('.content').scrollWidth <= $1('.content').clientWidth + 1); await setZoom(2); await wait(300); await step('01i-zoom200'); await setZoom(1);
+    const failed = checks.filter(([, ok]) => !ok).map(([name]) => name); await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `${checks.length - failed.length}/${checks.length} comprobaciones del editor. ${failed.length ? 'FALLAN: ' + failed.join('; ') : ''}` });
+    for (const name of ['clone', 'stt', 'projects', 'editor', 'generation']) { showScreen(name); await wait(200); await step('10-' + name); }
+    showScreen('editor'); document.querySelector('[data-editor-tab="idtag"]').click(); document.querySelector('.tools-frame').scrollTop = 99999; await step('11-idtag');
+    await loadAudioInEditor(tone, window.voiceStudio.toUrl(tone), 'Audio de prueba');
     showScreen('settings'); await wait(400); document.querySelector('.tools-frame').scrollTop = 99999;
     await step('02-componentes');
     showScreen('generation'); window.openVoxi();
@@ -23,7 +55,7 @@
     await until(() => !!document.querySelector('.voxi-audio'));
     await wait(600);
     await wait(1800); await step('06-voxi-hecho');
-    const ok = playerOk && document.querySelectorAll('.voxi-audio').length === 1 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
+    const ok = playerOk && !failed.length && document.querySelectorAll('.voxi-audio').length === 1 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
     await step(ok ? 'OK' : 'FALLO');
-  } catch (error) { await step('ERROR'); console.error(error); }
+  } catch (error) { await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: String(error?.stack || error) }).catch(() => {}); await step('ERROR'); console.error(error); }
 })();

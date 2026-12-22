@@ -82,34 +82,40 @@ pub fn effect_filters(msg: &Value) -> Vec<String> {
     let robot = on("robot_enabled") || effect == "robot";
     let crusher = on("crusher_enabled") || effect == "bitcrusher";
     if radio {
-        let low = f(config, "radio_low").unwrap_or(280.0).clamp(120.0, 700.0) as i64;
-        let high = (f(config, "radio_high").unwrap_or(3600.0).min(8000.0) as i64).max(low + 500);
+        // Banda telefónica: dos filtros seguidos por lado para que el corte se note. Igual que en src/app.js.
+        let low = f(config, "radio_low").unwrap_or(200.0 + 250.0 * intensity).clamp(120.0, 700.0) as i64;
+        let high = (f(config, "radio_high").unwrap_or(3700.0 - 900.0 * intensity).min(8000.0) as i64).max(low + 500);
         let ratio = (1.0 + 2.0 * intensity.max(0.1)).clamp(1.0, 12.0);
-        filters.push(format!("highpass=f={low}"));
-        filters.push(format!("lowpass=f={high}"));
+        for _ in 0..2 { filters.push(format!("highpass=f={low}")); }
+        for _ in 0..2 { filters.push(format!("lowpass=f={high}")); }
+        filters.push(format!("equalizer=f=1700:t=q:w=1:g={:.1}", 7.0 * intensity));
         filters.push(format!("acompressor=threshold=-18dB:ratio={ratio:.2}:attack=20:release=120"));
     }
     if echo {
         let delay = f(config, "echo_delay").unwrap_or(650.0).clamp(20.0, 1600.0) as i64;
-        let decay = (0.28 * intensity.max(0.1)).clamp(0.05, 0.9);
-        filters.push(format!("aecho=0.8:0.88:{delay}:{decay:.3}"));
+        // Dos repeticiones, con la misma fuerza que al escuchar en tiempo real.
+        let decay = (intensity / 2.4).clamp(0.05, 0.65);
+        filters.push(format!("aecho=0.9:0.95:{delay}|{}:{decay:.3}|{:.3}", delay * 2, decay * 0.28));
     }
     if robot {
-        let bits = f(config, "bits").unwrap_or(8.0).clamp(4.0, 16.0) as i64;
-        filters.push(format!("acrusher=bits={bits}:mix={:.3}", (0.7 * intensity.max(0.1)).clamp(0.15, 1.0)));
-        filters.push("aecho=0.8:0.7:45:0.35".into());
+        // Voz metálica: modulación rápida del volumen y un eco de 12 ms.
+        filters.push(format!("tremolo=f=55:d={:.3}", intensity.clamp(0.1, 1.0)));
+        filters.push(format!("aecho=1:0.8:12:{:.3}", (0.6 * intensity).clamp(0.05, 0.9)));
     }
     if crusher {
-        let bits = f(config, "bits").unwrap_or(6.0).clamp(4.0, 16.0) as i64;
-        filters.push(format!("acrusher=bits={bits}:mix={:.3}", intensity.clamp(0.15, 1.0)));
+        // En acrusher, mix=1 es el sonido original y mix=0 solo el efecto.
+        // Usa 2^bits escalones por lado; restando 1, `bits` incluye el signo, como en un audio de 8 o 16 bits.
+        let bits = f(config, "bits").unwrap_or(4.0).clamp(3.0, 16.0) as i64 - 1;
+        filters.push(format!("acrusher=bits={bits}:mode=lin:aa=0:mix={:.3}", 1.0 - intensity.clamp(0.0, 1.0)));
     }
-    let metal = f(config, "metal").unwrap_or(if effect == "warm" { 3.0 } else { 0.0 });
+    let metal = f(config, "metal").unwrap_or(0.0);
     if metal.abs() >= 0.1 {
         filters.push(format!("equalizer=f=4200:t=q:w=1:g={:.1}", metal.clamp(-12.0, 12.0)));
     }
     if effect == "warm" {
-        filters.push("equalizer=f=160:t=q:w=1:g=2".into());
-        filters.push("equalizer=f=5000:t=q:w=1:g=-1".into());
+        filters.push(format!("equalizer=f=200:t=q:w=0.8:g={:.1}", 6.0 * intensity));
+        filters.push(format!("equalizer=f=5000:t=q:w=0.7:g={:.1}", -7.0 * intensity));
+        filters.push("volume=0.8".into());
     }
     if on("eq_enabled") {
         let bands = config.get("eq_bands").cloned().unwrap_or(json!({}));
@@ -153,6 +159,19 @@ fn codec_for(profile: Option<&str>, wav: bool) -> R<Vec<&'static str>> {
     })
 }
 
+/// Formatos en los que un flujo de vídeo es una carátula y no una película.
+fn may_have_cover(path: &Path) -> bool {
+    path.extension().map(|e| ["mp3", "flac", "m4a"].iter().any(|x| e.eq_ignore_ascii_case(x))).unwrap_or(false)
+}
+/// Copia los IDTAG de la entrada `input` y, si la salida es MP3, también su carátula.
+fn keep_tags(source: &Path, input: usize, mp3: bool) -> Vec<String> {
+    let mut args = vec!["-map_metadata".to_string(), input.to_string()];
+    if mp3 && may_have_cover(source) {
+        args.extend(["-map".into(), format!("{input}:v?"), "-c:v".into(), "copy".into(), "-disposition:v".into(), "attached_pic".into(), "-id3v2_version".into(), "3".into()]);
+    } else { args.push("-vn".into()); }
+    args
+}
+
 pub async fn render(layout: &Layout, msg: &Value) -> R<Value> {
     let source = existing_file(s(msg, "input_path").as_deref())?;
     let dur = match f(msg, "duration") { Some(d) if d > 0.0 => d, _ => duration(layout, &source).await };
@@ -181,7 +200,8 @@ pub async fn render(layout: &Layout, msg: &Value) -> R<Value> {
     if output == source { return err("Elige un archivo de destino distinto del audio de origen."); }
     let profile = s(msg, "profile");
     let codec = codec_for(profile.as_deref(), s(msg, "output_format").as_deref() == Some("wav"))?;
-    let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source), "-filter_complex".into(), parts.join(";"), "-map".into(), "[outa]".into(), "-vn".into()];
+    let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source), "-filter_complex".into(), parts.join(";"), "-map".into(), "[outa]".into()];
+    args.extend(keep_tags(&source, 0, codec.contains(&"libmp3lame")));
     args.extend(codec.iter().map(|c| c.to_string()));
     args.push(path_str(&output));
     ffmpeg_run(layout, args, 300, "aplicar la edición").await?;
@@ -191,12 +211,20 @@ pub async fn render(layout: &Layout, msg: &Value) -> R<Value> {
 pub async fn merge(layout: &Layout, msg: &Value) -> R<Value> {
     let sources: Vec<PathBuf> = msg.get("input_paths").and_then(Value::as_array).map(|l| l.iter().filter_map(|v| existing_file(v.as_str()).ok()).collect()).unwrap_or_default();
     if sources.len() < 2 { return err("Selecciona al menos dos audios para fusionar."); }
-    let mix = s(msg, "mode").as_deref() == Some("mix");
+    let mode = s(msg, "mode").unwrap_or_default();
+    let mix = mode == "mix";
+    let stereo = mode == "stereo";
+    if stereo && sources.len() != 2 { return err("Para usar dos canales elige exactamente dos audios: el primero irá a la izquierda y el segundo a la derecha."); }
     let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| "audio_fusionado".into()), ".mp3");
     let mut args = vec!["-y".to_string()];
     for src in &sources { args.push("-i".into()); args.push(path_str(src)); }
     let labels: String = (0..sources.len()).map(|i| format!("[{i}:a]")).collect();
-    let graph = if mix { format!("{labels}amix=inputs={}:duration=longest:normalize=0[outa]", sources.len()) } else { format!("{labels}concat=n={}:v=0:a=1[outa]", sources.len()) };
+    let graph = if stereo {
+        // Cada audio en mono y con la misma duración, para que ninguno se corte.
+        let longest = f64::max(duration(layout, &sources[0]).await, duration(layout, &sources[1]).await);
+        let side = |i: usize| format!("[{i}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,apad=whole_dur={longest:.3}[c{i}]");
+        format!("{};{};[c0][c1]join=inputs=2:channel_layout=stereo[outa]", side(0), side(1))
+    } else if mix { format!("{labels}amix=inputs={}:duration=longest:normalize=0[outa]", sources.len()) } else { format!("{labels}concat=n={}:v=0:a=1[outa]", sources.len()) };
     args.extend(["-filter_complex".into(), graph, "-map".into(), "[outa]".into(), "-codec:a".into(), "libmp3lame".into(), "-q:a".into(), "2".into(), path_str(&output)]);
     ffmpeg_run(layout, args, 300, "fusionar el audio").await?;
     Ok(json!({ "path": path_str(&output), "bytes": file_size(&output) }))
@@ -270,7 +298,12 @@ pub async fn convert(layout: &Layout, msg: &Value) -> R<Value> {
         if item == "mp3_original" && source.extension().map(|e| e.eq_ignore_ascii_case("mp3")).unwrap_or(false) {
             std::fs::copy(&source, &target).map_err(|e| e.to_string())?;
         } else {
-            let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source), "-vn".into()];
+            // `tags_from`: al exportar se convierte un WAV intermedio y los IDTAG se toman del audio original.
+            let tags_from = s(msg, "tags_from").map(PathBuf::from).filter(|p| p.is_file());
+            let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source)];
+            if let Some(t) = &tags_from { args.extend(["-i".into(), path_str(t)]); }
+            args.extend(["-map".into(), "0:a:0".into()]);
+            args.extend(keep_tags(tags_from.as_deref().unwrap_or(&source), tags_from.is_some() as usize, ext == ".mp3"));
             args.extend(options.iter().map(|o| o.to_string()));
             args.push(path_str(&target));
             ffmpeg_run(layout, args, 300, "convertir el audio").await?;
@@ -286,24 +319,61 @@ pub async fn convert(layout: &Layout, msg: &Value) -> R<Value> {
 pub async fn idtag(layout: &Layout, msg: &Value) -> R<Value> {
     let source = existing_file(s(msg, "input_path").as_deref())?;
     let ext = source.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_else(|| ".mp3".into());
-    let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| format!("{}_idtag", source.file_stem().unwrap_or_default().to_string_lossy())), &ext);
-    let cover = if ext == ".mp3" { s(msg, "cover_path").filter(|c| !c.is_empty()).map(|c| existing_file(Some(&c))).transpose()? } else { None };
+    // `in_place`: se escribe en un temporal de la misma carpeta y solo al terminar bien sustituye al archivo.
+    let in_place = msg["in_place"] == true;
+    let output = if in_place { source.with_file_name(format!(".vsvoxi-{}{ext}", uuid::Uuid::new_v4())) } else { output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| format!("{}_idtag", source.file_stem().unwrap_or_default().to_string_lossy())), &ext) };
+    let cover = s(msg, "cover_path").filter(|c| !c.is_empty()).map(|c| existing_file(Some(&c))).transpose()?;
+    if cover.is_some() && ext != ".mp3" { return err("La carátula solo se puede guardar en un MP3. Convierte antes el audio a MP3."); }
     let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source)];
     if let Some(c) = &cover {
         args.extend(["-i".into(), path_str(c), "-map".into(), "0:a".into(), "-map".into(), "1:v".into(), "-c:v".into(), "mjpeg".into(), "-disposition:v".into(), "attached_pic".into()]);
-    }
+    } else if may_have_cover(&source) {
+        args.extend(["-map".into(), "0:a".into(), "-map".into(), "0:v?".into(), "-c:v".into(), "copy".into(), "-disposition:v".into(), "attached_pic".into()]);
+    } else { args.extend(["-map".into(), "0:a".into()]); }
+    // Un campo vacío solo borra el dato si la pantalla había leído antes los IDTAG del archivo.
+    let clear = msg["clear_empty"] == true;
     let tags = msg.get("tags").and_then(Value::as_object).cloned().unwrap_or_default();
     for (key, value) in &tags {
         let text = match value { Value::String(t) => t.trim().to_string(), Value::Null => String::new(), other => other.to_string() };
-        if !text.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if (clear || !text.is_empty()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             args.extend(["-metadata".into(), format!("{key}={text}")]);
         }
     }
     args.extend(["-codec:a".into(), "copy".into()]);
     if ext == ".mp3" { args.extend(["-id3v2_version".into(), "3".into()]); }
     args.push(path_str(&output));
-    ffmpeg_run(layout, args, 180, "guardar los IDTAG").await?;
+    if let Err(e) = ffmpeg_run(layout, args, 180, "guardar los IDTAG").await { let _ = std::fs::remove_file(&output); return Err(e); }
+    let output = if in_place {
+        if let Err(e) = std::fs::rename(&output, &source) {
+            let _ = std::fs::remove_file(&output);
+            return err(format!("No se pudo guardar en {}. Ciérralo si está abierto en otro programa y vuelve a intentarlo ({e}).", source.display()));
+        }
+        source
+    } else { output };
     Ok(json!({ "path": path_str(&output), "bytes": file_size(&output), "tags": tags, "cover": cover.map(|c| path_str(&c)) }))
+}
+
+/// IDTAG actuales de un archivo, para enseñarlos antes de editarlos.
+pub async fn read_tags(layout: &Layout, msg: &Value) -> R<Value> {
+    let source = existing_file(s(msg, "input_path").as_deref())?;
+    let raw = ffmpeg_run(layout, vec!["-i".into(), path_str(&source), "-f".into(), "ffmetadata".into(), "pipe:1".into()], 60, "leer los IDTAG").await?;
+    Ok(json!({ "path": path_str(&source), "tags": parse_ffmetadata(&String::from_utf8_lossy(&raw)) }))
+}
+fn parse_ffmetadata(text: &str) -> Value {
+    // Una barra invertida protege el carácter siguiente (=, ;, #, \ o un salto de línea).
+    let mut tags = serde_json::Map::new();
+    let (mut key, mut value, mut in_value, mut escaped) = (String::new(), String::new(), false, false);
+    for c in text.chars().filter(|c| *c != '\r').chain(['\n']) {
+        if !escaped && c == '\\' { escaped = true; continue; }
+        if !escaped && c == '\n' {
+            if key.starts_with('[') { break; }
+            if in_value { tags.insert(key.trim().to_lowercase(), json!(value)); }
+            key.clear(); value.clear(); in_value = false;
+        } else if !escaped && c == '=' && !in_value { in_value = true; }
+        else if in_value { value.push(c); } else { key.push(c); }
+        escaped = false;
+    }
+    Value::Object(tags)
 }
 
 /// Exportar = renderizar ediciones a WAV temporal y convertir al perfil pedido.
@@ -319,6 +389,7 @@ pub async fn export(layout: &Layout, msg: &Value) -> R<Value> {
         render(layout, &render_msg).await?;
         let mut convert_msg = msg.clone();
         convert_msg["input_path"] = json!(path_str(&intermediate));
+        convert_msg["tags_from"] = msg["input_path"].clone();
         convert(layout, &convert_msg).await
     }.await;
     let _ = std::fs::remove_dir_all(&work);
@@ -363,8 +434,14 @@ mod tests {
     fn efectos_equivalentes() {
         let f = effect_filters(&json!({ "volume": 20, "effect": "radio", "fx": { "intensity": 100, "eq_enabled": true, "eq_bands": { "eq_1000": 3 } } }));
         assert_eq!(f[0], "volume=1.200");
-        assert!(f.contains(&"highpass=f=280".to_string()));
+        assert!(f.contains(&"highpass=f=450".to_string()));
+        assert!(effect_filters(&json!({ "effect": "bitcrusher", "fx": { "intensity": 100, "bits": 4 } })).contains(&"acrusher=bits=3:mode=lin:aa=0:mix=0.000".to_string()));
         assert!(f.iter().any(|x| x == "equalizer=f=1000:t=q:w=1:g=3.0"));
+    }
+    #[test]
+    fn lee_ffmetadata() {
+        let tags = parse_ffmetadata(";FFMETADATA1\ntitle=Uno \\= dos\nArtist=Félix\ncomment=a\\\nb\n[CHAPTER]\ntitle=no\n");
+        assert_eq!(tags, json!({ "title": "Uno = dos", "artist": "Félix", "comment": "a\nb" }));
     }
     #[test]
     fn perfiles() {

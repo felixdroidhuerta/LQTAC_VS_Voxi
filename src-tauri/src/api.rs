@@ -68,6 +68,12 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
         "audio:render" => audio::render(layout, &payload).await,
         "audio:merge" => audio::merge(layout, &payload).await,
         "audio:idtag" => audio::idtag(layout, &payload).await,
+        "audio:readTags" => audio::read_tags(layout, &payload).await,
+        "app:zoom" => {
+            let level = payload.as_f64().unwrap_or(1.0).clamp(0.6, 2.0);
+            if let Some(w) = app.get_webview_window("main") { w.set_zoom(level).map_err(|e| e.to_string())?; }
+            Ok(json!(level))
+        }
         "audio:split" => audio::split(layout, &payload).await,
         "audio:convert" => {
             let profile = payload["profile"].as_str().unwrap_or("mp3").to_string();

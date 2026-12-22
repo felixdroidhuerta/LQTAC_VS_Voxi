@@ -1,0 +1,345 @@
+{
+ "models": [
+  {
+   "repo": "myshell-ai/MeloTTS-Spanish",
+   "revision": "dbb5496df39d11a66c1d5f5a9ca357c3c9fb95fb",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "checkpoint.pth",
+     "size": 207860748,
+     "sha256": "9077a7e7e5fd8e42f3f922641c401f1936971c08465a3e7ccb19d57a659e72ae"
+    },
+    {
+     "name": "config.json",
+     "size": 3431
+    }
+   ]
+  },
+  {
+   "repo": "myshell-ai/MeloTTS-English",
+   "revision": "bb4fb7346d566d277ba8c8c7dbfdf6786139b8ef",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "checkpoint.pth",
+     "size": 207860748,
+     "sha256": "acd278040eaf9536908e2b965273df5a731c44d8f0da66cc5fed7972772ed23c"
+    },
+    {
+     "name": "config.json",
+     "size": 3488
+    }
+   ]
+  },
+  {
+   "repo": "myshell-ai/MeloTTS-French",
+   "revision": "1e9bf590262392d8bffb679b0a3b0c16b0f9fdaf",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "checkpoint.pth",
+     "size": 207860748,
+     "sha256": "fdf967d514f91582e451c482cab655e5d736821c3ba87ede8bb0625709642b29"
+    },
+    {
+     "name": "config.json",
+     "size": 3405
+    }
+   ]
+  },
+  {
+   "repo": "myshell-ai/MeloTTS-Chinese",
+   "revision": "af5d207a364ea4208c6f589c89f57f88414bdd16",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "checkpoint.pth",
+     "size": 207770124,
+     "sha256": "a74e9eadffff065c75eb6dfa040efa72cad23e72cfea70d39190bc174fb97093"
+    },
+    {
+     "name": "config.json",
+     "size": 2296
+    }
+   ]
+  },
+  {
+   "repo": "myshell-ai/MeloTTS-Japanese",
+   "revision": "367f8795464b531b4e97c1515bddfc1243e60891",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "checkpoint.pth",
+     "size": 207860748,
+     "sha256": "96ae783e6ec0177aa810e2a645aec5d136a6f4992fdea26ee92b7b04d9688ad0"
+    },
+    {
+     "name": "config.json",
+     "size": 3431
+    }
+   ]
+  },
+  {
+   "repo": "myshell-ai/MeloTTS-Korean",
+   "revision": "0207e5adfc90129a51b6b03d89be6d84360ed323",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "checkpoint.pth",
+     "size": 207860748,
+     "sha256": "48e3ff3fd0b5348e095f0468e60ae727507564100f58142ef3a922ead6e0a4d0"
+    },
+    {
+     "name": "config.json",
+     "size": 3405
+    }
+   ]
+  },
+  {
+   "repo": "dccuchile/bert-base-spanish-wwm-uncased",
+   "revision": "d1c9c4565c9d6731e57ed7f027b802697bad861e",
+   "license": "CC BY 4.0",
+   "files": [
+    {
+     "name": "config.json",
+     "size": 650
+    },
+    {
+     "name": "pytorch_model.bin",
+     "size": 439621341,
+     "sha256": "5480283d2ac26ac36df538fa5c12412b89ff176db693d00e71735200d9e0e99b"
+    },
+    {
+     "name": "special_tokens_map.json",
+     "size": 134
+    },
+    {
+     "name": "tokenizer.json",
+     "size": 486125
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 310
+    },
+    {
+     "name": "vocab.txt",
+     "size": 247723
+    }
+   ],
+   "notice": "BETO, de José Cañete y otros (Universidad de Chile). Los autores indican CC BY 4.0, pero no garantizan que todos los datos de entrenamiento sean compatibles con esa licencia, sobre todo para uso comercial."
+  },
+  {
+   "repo": "bert-base-uncased",
+   "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "config.json",
+     "size": 570
+    },
+    {
+     "name": "pytorch_model.bin",
+     "size": 440473133,
+     "sha256": "097417381d6c7230bd9e3557456d726de6e83245ec8b24f529f60198a67b203a"
+    },
+    {
+     "name": "tokenizer.json",
+     "size": 466062
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 48
+    },
+    {
+     "name": "vocab.txt",
+     "size": 231508
+    }
+   ]
+  },
+  {
+   "repo": "dbmdz/bert-base-french-europeana-cased",
+   "revision": "b895c3cf291f7bf4c15639078a6bee0b3e272c5b",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "config.json",
+     "size": 420
+    },
+    {
+     "name": "pytorch_model.bin",
+     "size": 445018784,
+     "sha256": "ff5df6abf065e94b474d58176a72f89a977320ddd06448a258797e74a4257a89"
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 83
+    },
+    {
+     "name": "vocab.txt",
+     "size": 227141
+    }
+   ]
+  },
+  {
+   "repo": "bert-base-multilingual-uncased",
+   "revision": "7cbf9a625e29989f6b9c6c2fa68234c304f7e38f",
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "config.json",
+     "size": 625
+    },
+    {
+     "name": "pytorch_model.bin",
+     "size": 672271273,
+     "sha256": "2fec0e2a13cde5fa386fa00ba3e1bfea14b5d8fd8760f37f051799812a320e8d"
+    },
+    {
+     "name": "tokenizer.json",
+     "size": 1715180
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 48
+    },
+    {
+     "name": "vocab.txt",
+     "size": 871891
+    }
+   ]
+  },
+  {
+   "repo": "tohoku-nlp/bert-base-japanese-v3",
+   "revision": "65243d6e5629b969c77309f217bd7b1a79d43c7e",
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "config.json",
+     "size": 472
+    },
+    {
+     "name": "pytorch_model.bin",
+     "size": 447406217,
+     "sha256": "e172862e0674054d65e0ba40d67df2a4687982f589db44aa27091c386e5450a4"
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 251
+    },
+    {
+     "name": "vocab.txt",
+     "size": 231026
+    }
+   ]
+  },
+  {
+   "repo": "kykim/bert-kor-base",
+   "revision": "1779cc0982ada0216dd6de0dd4e86fb78201926d",
+   "license": "Apache-2.0",
+   "files": [
+    {
+     "name": "config.json",
+     "size": 725
+    },
+    {
+     "name": "pytorch_model.bin",
+     "size": 475782997,
+     "sha256": "ae43a392e533ccb9fd38e5c65130aeee50381b87e81e795f9d90469accd78236"
+    },
+    {
+     "name": "tokenizer_config.json",
+     "size": 80
+    },
+    {
+     "name": "vocab.txt",
+     "size": 344259
+    }
+   ]
+  },
+  {
+   "repo": "M4869/WavMark",
+   "revision": "0ad3c7b74f641bddb61f6b85cdf2de0d93a5bfef",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "step59000_snr39.99_pesq4.35_BERP_none0.30_mean1.81_std1.81.model.pkl",
+     "size": 10019039,
+     "sha256": "7a3d873d115c2c644685fb4cf109bdb299718296b88c871d3cf1c8e4cbc13144"
+    }
+   ]
+  },
+  {
+   "repo": "myshell-ai/OpenVoiceV2",
+   "revision": "f36e7edfe1684461a8343844af60babc2efbb727",
+   "license": "MIT",
+   "files": [
+    {
+     "name": "base_speakers/ses/en-au.pth",
+     "size": 1701,
+     "sha256": "5e9782233deef51fc5289d05ad4dd4ce12b196e282eccf6b6db6256bbd02daaa"
+    },
+    {
+     "name": "base_speakers/ses/en-br.pth",
+     "size": 1701,
+     "sha256": "2bf5a88025cfd10473b25d65d5c0e608338ce4533059c5f9a3383e69c812d389"
+    },
+    {
+     "name": "base_speakers/ses/en-default.pth",
+     "size": 1783,
+     "sha256": "e4139de3bc2ea162f45a5a5f9559b710686c9689749b5ab8945ee5e2a082d154"
+    },
+    {
+     "name": "base_speakers/ses/en-india.pth",
+     "size": 1701,
+     "sha256": "ad03d946757e95fe9e13239aa4b11071d98f22316f604f34b1a0b4bdf41cda48"
+    },
+    {
+     "name": "base_speakers/ses/en-newest.pth",
+     "size": 1692,
+     "sha256": "6a3798229b1114f0e9cc137b33211809def7dda5a8a9398d5a112c0b42699177"
+    },
+    {
+     "name": "base_speakers/ses/en-us.pth",
+     "size": 1701,
+     "sha256": "0d092d4af0815a4bfbc6105b65621ab68dc4c61b2f55044d8a66968a34947c32"
+    },
+    {
+     "name": "base_speakers/ses/es.pth",
+     "size": 1692,
+     "sha256": "b8cece8853fb75b9f5217a1f5cda9807bac92a3e4c4547fc651e404d05deff63"
+    },
+    {
+     "name": "base_speakers/ses/fr.pth",
+     "size": 1692,
+     "sha256": "8a01f6d30a73efa368c288a542a522a2bcdd4e2ec5589d8646b307cf8e2ad9ae"
+    },
+    {
+     "name": "base_speakers/ses/jp.pth",
+     "size": 1692,
+     "sha256": "7b645ff428de4a57a22122318968f1e6127ac81fda2e2aa66062deccd3864416"
+    },
+    {
+     "name": "base_speakers/ses/kr.pth",
+     "size": 1692,
+     "sha256": "f501479d6072741a396725bec79144653e9f4a5381b85901e29683aa169795df"
+    },
+    {
+     "name": "base_speakers/ses/zh.pth",
+     "size": 1692,
+     "sha256": "2b353de562700c13faacf096ecfc0adcafd26e6704a9feef572be1279714e031"
+    },
+    {
+     "name": "converter/checkpoint.pth",
+     "size": 131320490,
+     "sha256": "9652c27e92b6b2a91632590ac9962ef7ae2b712e5c5b7f4c34ec55ee2b37ab9e"
+    },
+    {
+     "name": "converter/config.json",
+     "size": 838
+    }
+   ],
+   "target": "openvoice/checkpoints_v2"
+  }
+ ]
+}

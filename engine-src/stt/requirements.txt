@@ -1,0 +1,28 @@
+# Para crear lqtac-faster-whisper.exe con PyInstaller (Windows, Python 3.11). Lista cerrada: --no-deps.
+# PyAV y onnxruntime no se instalan: el audio ya llega en WAV y no se usa el filtro de voz.
+altgraph==0.17.5
+anyio==4.16.0
+click==8.5.1
+colorama==0.4.6
+ctranslate2==4.9.4
+faster-whisper==1.2.1
+filelock==4.7.0
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.1
+httpx2==2.18.1
+huggingface-hub==2.8.0
+idna==3.22
+numpy==2.4.6
+packaging==26.4
+pefile==2024.8.26
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pywin32-ctypes==0.2.3
+pyyaml==6.0.5
+setuptools==80.10.2
+tokenizers==0.23.3
+tqdm==4.70.2
+truststore==0.10.5
+typing-extensions==4.16.0

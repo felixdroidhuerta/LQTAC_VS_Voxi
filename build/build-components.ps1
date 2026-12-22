@@ -2,6 +2,7 @@
 #
 #   build\build-components.ps1 -Version 1.0.0 [-Engine ..\LQTAC_VS] [-Stt <carpeta data\stt>] [-Voxi <carpeta voxi>]
 #                              [-Only qwen,melo,stt,voxi] [-HfCache <hub de Hugging Face>] [-MinAppVersion 1.0.0]
+#                              [-Reuse <carpeta con components.json y partes ya publicadas>]
 #
 # Salida (output\components-<Version>):
 #   <id>-<Version>.zip.001, .002…   cada componente en partes de 1 GB (GitHub limita cada archivo a 2 GiB)
@@ -9,6 +10,9 @@
 #
 # Cada ZIP lleva sus archivos con la ruta final dentro de la instalación (engine\runtime\.venv_qwen, voxi\…), y
 # components.json enumera esas rutas: la app solo sustituye o borra exactamente eso al instalar o desinstalar.
+#
+# -Reuse añade sin cambios los componentes de una publicación anterior que no estén en -Only (con su versión, para
+# que la app no los ofrezca como actualización), después de comprobar el tamaño y el SHA-256 de cada parte.
 param(
   [Parameter(Mandatory)][string]$Version,
   [string]$Engine,
@@ -18,6 +22,7 @@ param(
   [string[]]$Only = @('qwen', 'melo', 'stt', 'voxi'),
   [string]$MinAppVersion = '2.0.0',
   [string]$OutputDirectory,
+  [string]$Reuse,
   [long]$PartSize = 1GB
 )
 $ErrorActionPreference = 'Stop'
@@ -64,13 +69,14 @@ $definitions['melo'] = {
   Add-Entry $l (Join-Path $Engine 'tools\python\Python311') 'engine/tools/python/Python311'
   Add-Entry $l (Join-Path $Engine 'runtime\openvoice') 'engine/runtime/openvoice'
   Add-Entry $l (Join-Path $Engine 'runtime\.nltk_data') 'engine/runtime/.nltk_data' -Optional
-  Add-HfModels $l @('models--myshell-ai--*', 'models--*bert*', 'models--dccuchile--*', 'models--kykim--*', 'models--tohoku-nlp--*', 'models--cl-tohoku--*')
+  Add-HfModels $l @('models--myshell-ai--*', 'models--*bert*', 'models--dccuchile--*', 'models--kykim--*', 'models--tohoku-nlp--*', 'models--cl-tohoku--*', 'models--M4869--*')
   , $l
 }
 $definitions['stt'] = {
   $l = New-Object System.Collections.ArrayList
   Add-Entry $l (Join-Path $Stt 'bin') 'data/stt/bin'
   Add-Entry $l (Join-Path $Stt 'faster\bin') 'data/stt/faster/bin' -Optional
+  Add-Entry $l (Join-Path $Stt 'licenses') 'data/stt/licenses' -Optional
   # Modelos uno a uno: desinstalar STT no borra los modelos que el usuario haya añadido a mano.
   foreach ($file in Get-ChildItem -LiteralPath (Join-Path $Stt 'models') -File -ErrorAction SilentlyContinue) { Add-Entry $l $file.FullName "data/stt/models/$($file.Name)" }
   foreach ($dir in Get-ChildItem -LiteralPath (Join-Path $Stt 'faster\models') -Directory -ErrorAction SilentlyContinue) { Add-Entry $l $dir.FullName "data/stt/faster/models/$($dir.Name)" }
@@ -94,6 +100,19 @@ function Get-Size([string]$path) {
 }
 
 $manifest = [ordered]@{ schema = 'vs-voxi.components.v1'; version = $Version; minAppVersion = $MinAppVersion; components = @() }
+if ($Reuse) {
+  $previous = Get-Content -LiteralPath (Join-Path $Reuse 'components.json') -Raw | ConvertFrom-Json
+  if ($previous.schema -ne $manifest.schema) { throw "El manifiesto de $Reuse no es compatible" }
+  foreach ($item in $previous.components | Where-Object { $_.id -notin $Only }) {
+    foreach ($part in $item.parts) {
+      $path = Join-Path $Reuse $part.name
+      if ((Get-Item -LiteralPath $path).Length -ne $part.size -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $part.sha256) { throw "$($part.name) no coincide con su manifiesto" }
+      Move-Item -LiteralPath $path -Destination $OutputDirectory
+    }
+    $manifest.components += $item
+    Write-Host "$($item.id): se reutiliza la versión $($item.version)" -ForegroundColor Green
+  }
+}
 foreach ($id in $Only) {
   if (!$definitions.Contains($id)) { throw "Componente desconocido: $id" }
   Write-Host "== $id ==" -ForegroundColor Cyan

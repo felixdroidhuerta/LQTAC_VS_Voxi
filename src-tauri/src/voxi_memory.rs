@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MAX_NOTES: usize = 40;
+/// Letras que se guardan de cada nota, y las que caben entre todas en cada petición al modelo.
+pub const NOTE_SIZE: usize = 1000;
+const NOTES_IN_PROMPT: usize = 3000;
 const MAX_EXAMPLES: usize = 200;
 /// Ajustes que describen cómo se quiere algo. El resto (textos, rutas, tiempos) es de cada petición.
 const KEPT: [&str; 12] = ["engine", "voice", "profile", "clone_engine", "language", "instruct", "output_profile", "mode", "effect", "rate", "pitch", "volume"];
@@ -67,14 +70,20 @@ impl Memory {
         Ok(self.view())
     }
 
-    /// «Recuerda que…», «cuando diga…», «a partir de ahora…»: se guarda tal cual, sin depender del modelo.
-    pub fn note_in(&self, said: &str) -> Option<String> {
-        if !self.enabled() || said.contains('?') { return None; }
+    /// La frase pide recordar algo.
+    pub fn would_note(&self, said: &str) -> bool {
+        if said.contains('?') { return false; }
         let text = plain(said);
         let starts = ["recuerda que", "recuerda", "acuerdate de que", "acuerdate", "aprende que", "aprendete", "ten en cuenta que", "no olvides que", "a partir de ahora", "de ahora en adelante", "desde ahora", "cuando diga", "cuando te diga", "cuando pida", "cuando te pida", "si te digo", "mi voz favorita", "mi voz habitual", "mi voz preferida", "me llamo", "llamame"];
         let polite = text.trim_start_matches("voxi ").trim_start_matches("por favor ").to_string();
-        if !starts.iter().any(|s| polite.starts_with(&format!("{s} "))) || polite.split(' ').count() < 3 { return None; }
-        let note = cut(said.trim(), 200);
+        if !starts.iter().any(|s| polite.starts_with(&format!("{s} "))) || polite.split(' ').count() < 3 { return false; }
+        true
+    }
+
+    /// «Recuerda que…», «cuando diga…», «a partir de ahora…»: se guarda tal cual, sin depender del modelo.
+    pub fn note_in(&self, said: &str) -> Option<String> {
+        if !self.enabled() || !self.would_note(said) { return None; }
+        let note = cut(said.trim(), NOTE_SIZE);
         let mut d = self.data.lock().unwrap();
         let notes = d["notes"].as_array_mut().unwrap();
         // La misma expresión explicada de nuevo sustituye a la anterior.
@@ -134,7 +143,10 @@ impl Memory {
         let d = self.data.lock().unwrap();
         let mut out = String::new();
         if let Some((usual, _)) = self.usual_of(&d) { out += &format!("\n\nVOZ HABITUAL de esta persona (úsala si no dice otra): {usual}."); }
-        let notes: Vec<String> = d["notes"].as_array().unwrap().iter().filter_map(|n| n["text"].as_str().map(|t| format!("- {t}"))).collect();
+        // Las más recientes primero, hasta llenar el espacio.
+        let mut room = NOTES_IN_PROMPT;
+        let mut notes: Vec<String> = d["notes"].as_array().unwrap().iter().rev().filter_map(|n| n["text"].as_str()).take_while(|t| { let size = t.chars().count(); let fits = size <= room; room = room.saturating_sub(size); fits }).map(|t| format!("- {t}")).collect();
+        notes.reverse();
         if !notes.is_empty() { out += &format!("\n\nLO QUE TE HA PEDIDO RECORDAR (son sus expresiones y gustos; aplícalos):\n{}", notes.join("\n")); }
         out
     }
@@ -178,6 +190,8 @@ mod tests {
         assert!(m.similar("transcribe el audio").is_empty());
         m.unlearn("ponme la cuña con Álvaro: hola", "voice_generate_narration", &voice("es-ES-AlvaroNeural", "hola"));
         assert!(m.similar("ponme otra cuña con álvaro").is_empty());
+        let long = format!("recuerda que {}fin", "hola ".repeat(150));
+        assert_eq!(m.note_in(&long).unwrap(), long, "una nota larga se guarda entera");
         m.set_enabled(false).unwrap();
         assert!(m.instructions().is_empty() && m.note_in("recuerda que me gusta el mp3").is_none());
         m.forget(None).unwrap();

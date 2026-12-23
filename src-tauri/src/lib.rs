@@ -10,6 +10,7 @@ pub mod mcp_clients;
 pub mod mcp_server;
 pub mod paths;
 pub mod projects;
+pub mod qwen_profile;
 pub mod stt;
 pub mod tools;
 pub mod tts;
@@ -17,6 +18,7 @@ pub mod util;
 pub mod voxi;
 pub mod voxi_args;
 pub mod voxi_memory;
+pub mod voxi_processes;
 pub mod webview2;
 
 use engine::Engine;

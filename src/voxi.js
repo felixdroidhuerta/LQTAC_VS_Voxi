@@ -23,7 +23,7 @@
 
   const panel = document.createElement('section');
   panel.id = 'voxi-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Asistente Voxi');
-  panel.innerHTML = `<header><div class="voxi-avatar" role="img" aria-label="Voxi"><div class="voxi-sprite"></div></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-memory" title="Lo que he aprendido de ti" aria-label="Lo que he aprendido de ti">🧠</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><form id="voxi-form"><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form>`;
+  panel.innerHTML = `<header><div class="voxi-avatar" role="img" aria-label="Voxi"><div class="voxi-sprite"></div></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-processes" title="Procesos" aria-label="Procesos">📋</button><button type="button" class="voxi-icon" id="voxi-memory" title="Lo que he aprendido de ti" aria-label="Lo que he aprendido de ti">🧠</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><form id="voxi-form"><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form>`;
   document.body.append(panel);
 
   // Botón de asistente (flotante, abajo a la derecha): abre y cierra el panel y avisa si Voxi espera permiso.
@@ -101,6 +101,7 @@
     row.className = 'tool ' + (data.ok ? 'ok' : 'fail');
     row.textContent = data.ok ? data.title : `${data.title}: ${data.error}`;
     if (data.audio) audioCard(data.audio, data.title);
+    if (data.ok && data.name === 'voice_adapt_profile_to_qwen') refreshCloneProfiles();
     // Las voces que genera Voxi también aparecen en el panel «Última locución».
     if (data.ok && data.generation && window.showGenerationReport) window.showGenerationReport({ state: 'success', engine: data.generation.engine, voice: data.generation.voice, backend: data.generation.backend, seconds: data.generation.elapsed_seconds });
     setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado', { settle: data.ok ? 1600 : 0 });
@@ -131,7 +132,7 @@
     const detail = document.createElement('small'); detail.textContent = pending.external ? `Herramienta del servidor MCP «${pending.external}».` : 'Se creará un archivo nuevo; no se toca nada de lo que ya tienes.';
     const row = document.createElement('div'); row.className = 'row';
     const remember = document.createElement('label');
-    if (!pending.destructive) { remember.innerHTML = '<input type="checkbox"> No preguntar más en esta conversación'; }
+    if (!pending.destructive && !pending.process) { remember.innerHTML = '<input type="checkbox"> No preguntar más en esta conversación'; }
     const no = document.createElement('button'); no.type = 'button'; no.className = 'secondary-button small'; no.textContent = 'No';
     const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'primary-button small'; yes.textContent = 'Hacer';
     const answer = approve => {
@@ -173,6 +174,7 @@
       for (const warning of result.warnings || []) note('Servidor MCP no disponible: ' + warning);
       if (result.pending) { pendingCard(result.pending); return; }
       if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: Math.min(4200, 900 + result.reply.length * 28) }); speak(result.reply); }
+      if (result.process) openProcesses(result.process);
     } catch (error) {
       bubble('bot error', error.message);
       setSprite('error', 'Algo ha fallado', { settle: 5000 });
@@ -253,13 +255,85 @@
   });
   header.addEventListener('pointerup', () => { drag = null; });
 
+  // ---------- Procesos ----------
+  const processDialog = document.createElement('dialog'); processDialog.className = 'voxi-servers-dialog voxi-process-dialog';
+  processDialog.innerHTML = '<div class="panel-heading"><div><span class="step-badge gold">VOXI</span><h3>Procesos</h3></div></div><div data-view="list"><p>Un proceso son varios pasos seguidos con un nombre. Cada paso usa el audio del anterior. Para lanzarlo, dime su nombre en el chat o pulsa «Ejecutar».</p><div class="voxi-memory-list"></div></div><form data-view="edit" novalidate><label>Nombre<input name="name" maxlength="40" placeholder="Por ejemplo: cuña de radio" autocomplete="off"></label><ol class="voxi-steps"></ol><button type="button" class="secondary-button small" data-add>+ Añadir paso</button><label class="voxi-memory-toggle"><input type="checkbox" name="ask"> Pedirme permiso antes de ejecutarlo</label></form><p class="voxi-servers-message" role="status"></p><div class="row"><button type="button" class="secondary-button" data-back>Volver</button><button type="button" class="secondary-button" data-close>Cerrar</button><button type="button" class="primary-button" data-new>Nuevo proceso</button><button type="button" class="primary-button" data-save>Guardar</button></div>';
+  document.body.append(processDialog);
+  const p$ = selector => processDialog.querySelector(selector);
+  const processForm = p$('form'), stepList = p$('.voxi-steps'), processMessage = p$('.voxi-servers-message');
+  let processData = null, editing = null;
+  const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+  const choice = (pairs, value, label) => { const select = el('select'); select.setAttribute('aria-label', label); if (value && !pairs.some(([id]) => id === value)) pairs = [[value, `${value.split('|').pop()} (no disponible)`], ...pairs]; for (const [id, text] of pairs) select.append(el('option', { value: id, textContent: text })); if (value !== null && value !== undefined && value !== '') select.value = value; return select; };
+  function showProcesses(data) {
+    processData = data; editing = null; processMessage.textContent = '';
+    p$('[data-view="list"]').hidden = false; processForm.hidden = true; p$('[data-back]').hidden = p$('[data-save]').hidden = true; p$('[data-new]').hidden = p$('[data-close]').hidden = false;
+    const rows = data.list.map(process => {
+      const row = el('div', { className: 'voxi-memory-item' }), words = el('div');
+      words.append(el('span', { textContent: process.name }), el('small', { textContent: process.labels.join(' → ') }));
+      const actions = el('div', { className: 'voxi-process-actions' });
+      const start = el('button', { type: 'button', className: 'primary-button small', textContent: 'Ejecutar' }), edit = el('button', { type: 'button', className: 'secondary-button small', textContent: 'Editar' }), remove = el('button', { type: 'button', className: 'secondary-button small', textContent: 'Borrar' });
+      start.onclick = () => {
+        if (working) { processMessage.textContent = 'Voxi está ocupado. Termina antes lo que tiene pendiente.'; return; }
+        processDialog.close(); open();
+        // Si le falta el texto o el perfil, se deja escrito el principio para completarlo.
+        input.value = process.needs_text ? `${process.name}: ` : process.needs_profile ? `${process.name} con ` : process.name; input.focus();
+        if (!process.needs_text && !process.needs_profile) form.requestSubmit();
+      };
+      edit.onclick = () => editProcess(process);
+      remove.onclick = async () => { if (remove.textContent === 'Borrar') { remove.textContent = '¿Seguro?'; return; } try { showProcesses(await window.voxi.processDelete(process.id)); } catch (error) { processMessage.textContent = error.message; } };
+      actions.append(start, edit, remove); row.append(words, actions); return row;
+    });
+    if (!rows.length) rows.push(el('p', { textContent: 'Todavía no hay ninguno. Pulsa «Nuevo proceso» o escríbeme en el chat: «Cuando te diga cuña de radio: genera con Álvaro, ponle efecto radio y pásalo a MP3».' }));
+    p$('.voxi-memory-list').replaceChildren(...rows);
+  }
+  function editProcess(process) {
+    editing = { id: process.id || '', steps: (process.steps || []).map(step => ({ ...step })) };
+    p$('[data-view="list"]').hidden = true; processForm.hidden = false; p$('[data-back]').hidden = p$('[data-save]').hidden = false; p$('[data-new]').hidden = p$('[data-close]').hidden = true;
+    processForm.elements.name.value = process.name || ''; processForm.elements.ask.checked = process.ask !== false; processMessage.textContent = '';
+    if (!editing.steps.length) editing.steps.push({ kind: 'generate' });
+    renderSteps(); processForm.elements.name.focus();
+  }
+  function renderSteps() {
+    const { kinds, voices, effects, formats, profiles, max } = processData.options;
+    p$('[data-add]').disabled = editing.steps.length >= max;
+    stepList.replaceChildren(...editing.steps.map((step, index) => {
+      const row = el('li'), body = el('div', { className: 'voxi-step' });
+      const kind = choice(kinds, step.kind, `Paso ${index + 1}: qué hacer`);
+      kind.onchange = () => { editing.steps[index] = { kind: kind.value }; renderSteps(); };
+      body.append(el('b', { textContent: `${index + 1}.` }), kind);
+      const list = (pairs, label) => { const select = choice(pairs, step.value, label); step.value = select.value; select.onchange = () => { step.value = select.value; }; body.append(select); };
+      const field = (key, props, label, unit) => { const input = el('input', { value: step[key] ?? '', ...props }); input.setAttribute('aria-label', label); input.oninput = () => { step[key] = input.value; }; body.append(input); if (unit) body.append(el('span', { textContent: unit })); };
+      if (step.kind === 'generate') { list(voices, 'Voz'); if (step.rate === undefined) step.rate = 0; field('rate', { type: 'number', min: -50, max: 50 }, 'Velocidad', '% velocidad'); field('text', { type: 'text', className: 'wide', placeholder: 'Texto fijo (vacío: lo dices al pedirlo)' }, 'Texto fijo'); }
+      else if (step.kind === 'effect') list(effects, 'Efecto');
+      else if (step.kind === 'convert') list(formats, 'Formato');
+      else if (step.kind === 'adapt') list([['', 'El perfil que diga al pedirlo'], ...profiles.map(name => [name, name])], 'Perfil');
+      else if (step.kind === 'volume') field('value', { type: 'number', min: -90, max: 100, placeholder: '20' }, 'Cambio de volumen', '% (negativo para bajar)');
+      else if (step.kind === 'cut') field('value', { type: 'text', placeholder: '1-2,5' }, 'Tramo en segundos', 's (inicio-fin)');
+      else if (step.kind !== 'transcribe') field('value', { type: 'number', min: 0, step: .1, placeholder: '1' }, 'Segundos', 'segundos');
+      const tools = el('div', { className: 'voxi-step-tools' });
+      const tool = (text, title, disabled, run) => { const button = el('button', { type: 'button', className: 'icon-button', textContent: text, title, disabled }); button.setAttribute('aria-label', `${title} (paso ${index + 1})`); button.onclick = () => { run(); renderSteps(); }; tools.append(button); };
+      const move = to => { const [item] = editing.steps.splice(index, 1); editing.steps.splice(to, 0, item); };
+      tool('↑', 'Subir', index === 0, () => move(index - 1)); tool('↓', 'Bajar', index === editing.steps.length - 1, () => move(index + 1)); tool('✕', 'Quitar', false, () => editing.steps.splice(index, 1));
+      row.append(body, tools); return row;
+    }));
+  }
+  async function openProcesses(draft) { try { showProcesses(await window.voxi.processes()); if (draft) editProcess(draft); if (!processDialog.open) processDialog.showModal(); } catch (error) { note(error.message); } }
+  q('#voxi-processes').onclick = () => openProcesses();
+  p$('[data-new]').onclick = () => editProcess({});
+  p$('[data-add]').onclick = () => { editing.steps.push({ kind: editing.steps.length ? 'effect' : 'generate' }); renderSteps(); };
+  p$('[data-back]').onclick = () => showProcesses(processData);
+  p$('[data-close]').onclick = () => processDialog.close();
+  async function saveProcess() { try { const name = processForm.elements.name.value; showProcesses(await window.voxi.processSave({ id: editing.id, name, ask: processForm.elements.ask.checked, steps: editing.steps })); processMessage.textContent = `Guardado. Para lanzarlo, escríbeme «${name.trim()}».`; } catch (error) { processMessage.textContent = error.message; } }
+  p$('[data-save]').onclick = saveProcess;
+  processForm.onsubmit = event => { event.preventDefault(); saveProcess(); };
+
   // ---------- Lo que ha aprendido ----------
   const memoryDialog = document.createElement('dialog'); memoryDialog.className = 'voxi-servers-dialog voxi-memory-dialog';
   memoryDialog.innerHTML = '<div class="panel-heading"><div><span class="step-badge gold">VOXI</span><h3>Lo que he aprendido</h3></div></div><p>Me fijo en cómo pides las cosas y en lo que apruebas. Se guarda solo en este equipo, sin el texto de tus locuciones ni las rutas de tus archivos. Para enseñarme algo, dímelo en el chat: «Recuerda que…» o «Cuando te diga la de siempre, es la voz de Álvaro».</p><label class="voxi-memory-toggle"><input type="checkbox"> Aprender de mis peticiones</label><div class="voxi-memory-list"></div><div class="row"><button type="button" class="secondary-button" data-clear>Borrar todo</button><button type="button" class="primary-button" data-close>Cerrar</button></div>';
   document.body.append(memoryDialog);
   const memoryList = memoryDialog.querySelector('.voxi-memory-list'), memoryToggle = memoryDialog.querySelector('input'), clearMemory = memoryDialog.querySelector('[data-clear]');
   const ENGINE_LABELS = { edge: 'Edge TTS', azure: 'Azure Speech', qwen: 'Qwen TTS', melo: 'MeloTTS', matxa: 'Matxa', clone: 'voz clonada', whispercpp: 'Whisper.cpp', fasterwhisper: 'faster-whisper' };
-  const TOOL_LABELS = { voice_generate_audition: 'prueba de voz', voice_generate_narration: 'narración', voice_generate_batch: 'narraciones por escenas', voice_transcribe: 'transcribir', voice_convert_audio: 'convertir', voice_merge_audio: 'fusionar', voice_split_audio: 'dividir', voice_render_audio: 'editar' };
+  const TOOL_LABELS = { voice_generate_audition: 'prueba de voz', voice_generate_narration: 'narración', voice_generate_batch: 'narraciones por escenas', voice_transcribe: 'transcribir', voice_adapt_profile_to_qwen: 'convertir perfil a Qwen3', voice_convert_audio: 'convertir', voice_merge_audio: 'fusionar', voice_split_audio: 'dividir', voice_render_audio: 'editar' };
   function memoryRow(text, detail, id) {
     const row = document.createElement('div'); row.className = 'voxi-memory-item';
     const words = document.createElement('div'), title = document.createElement('span'), small = document.createElement('small');

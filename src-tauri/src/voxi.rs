@@ -20,6 +20,7 @@ pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 
 const MAX_ROUNDS: usize = 6;
 const RESULT_LIMIT: usize = 1800;
+const ADAPT: &str = "voice_adapt_profile_to_qwen";
 const HIDDEN: [&str; 3] = ["voice_project_delete", "voice_save_clone_profile", "voice_project_save"];
 const TRIMMED: [&str; 14] = ["cinema_project", "scene_id", "track_name", "position_seconds", "target_duration", "output_directory", "model", "temperature", "length_scale", "speed", "accent", "executable", "duration", "fx"];
 
@@ -37,7 +38,7 @@ Reglas:
 - Para hablar con una voz clonada usa engine \"clone\" y pon en profile el nombre exacto del perfil.
 - \"Este audio\" o \"el audio activo\" es la ruta que aparece en CONTEXTO.
 - Las herramientas que crean archivos piden permiso al usuario: llámalas directamente, la app se lo pregunta.
-- No puedes borrar ni guardar proyectos (se hace en Proyectos) ni crear perfiles de voz (en Clonador de voz): dilo.
+- No puedes borrar ni guardar proyectos (se hace en Proyectos) ni crear perfiles de voz desde cero (en Clonador de voz): dilo.
 - Si te piden algo ajeno a VS Voxi, dilo con amabilidad en una frase.
 - Para lo que hace el usuario a mano (botones, menús), explícalo sin herramientas: Generación de voz, Clonador de voz, STT / Transcripción, Proyectos, Editor de audio (FX, Fusión, Conversión, IDTAG) y Configuración (Componentes, MCP).";
 
@@ -246,6 +247,7 @@ impl Voxi {
             "voice_generate_audition" => format!("Generar una prueba de voz con {voice}: «{}»", clip(a["text"].as_str().unwrap_or(""), 120)),
             "voice_generate_narration" => format!("Generar una narración con {voice}{}: «{}»", a["output_profile"].as_str().map(|p| format!(" en {p}")).unwrap_or_default(), clip(a["text"].as_str().unwrap_or(""), 160)),
             "voice_generate_batch" => format!("Generar {} narraciones por escenas", a["scenes"].as_array().map(Vec::len).unwrap_or(0)),
+            ADAPT => format!("Crear el perfil «{}» para Qwen3", crate::qwen_profile::new_name(a["profile"].as_str().unwrap_or("?"))),
             "voice_transcribe" => format!("Transcribir {} con {}", base_name(&a["input_path"]), if a["engine"] == "fasterwhisper" { "faster-whisper" } else { "Whisper.cpp" }),
             "voice_convert_audio" => format!("Convertir {} a {}", base_name(&a["input_path"]), a["profile"].as_str().unwrap_or("?")),
             "voice_merge_audio" => format!("{} {}", if a["mode"] == "mix" { "Mezclar" } else if a["mode"] == "stereo" { "Poner en dos canales" } else { "Unir uno tras otro" }, a["input_paths"].as_array().map(|l| l.iter().map(base_name).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
@@ -344,7 +346,9 @@ impl Voxi {
         Ok(json["choices"][0]["message"].clone())
     }
 
-    async fn run_call(&self, engine: &Arc<Engine>, call: &Call, toolset: &Toolset, emit: &Emit) {
+    async fn run_call(&self, engine: &Arc<Engine>, call: &Call, toolset: &Toolset, emit: &Emit) -> Option<String> {
+        // Lo que se le dice tal cual a la persona, sin otra vuelta del modelo.
+        let mut reply = None;
         let content = match (toolset.get(&call.name), &call.args) {
             (None, _) => format!("Error: la herramienta {} no existe.", call.name),
             (_, None) => "Error: argumentos no válidos (deben ser un objeto JSON).".into(),
@@ -359,13 +363,15 @@ impl Voxi {
                         let audio = if tool.read_only { None } else { Self::audio_of(&value) };
                         if !tool.read_only && tool.external.is_none() { self.memory.learn(&self.turn.lock().unwrap().0, &tool.name, args); }
                         emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": true, "audio": audio.map(|p| json!({ "path": p })), "generation": value.get("generation").cloned().unwrap_or(Value::Null) }));
+                        if tool.name == ADAPT { reply = Some(crate::qwen_profile::report(&value)); }
                         Self::summarize(&tool.name, &value)
                     }
-                    Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": false, "error": e })); format!("Error: {e}") }
+                    Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": false, "error": e })); if tool.name == ADAPT { reply = Some(e.clone()); } format!("Error: {e}") }
                 }
             }
         };
         self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
+        reply
     }
 
     async fn proceed(&self, engine: &Arc<Engine>, toolset: Arc<Toolset>, mut calls: Vec<Call>, mut index: usize, mut rounds: usize, emit: &Emit) -> R<Value> {
@@ -390,7 +396,9 @@ impl Voxi {
                 }
                 let call = calls[index].clone();
                 if let (Some(tool), Some(_)) = (toolset.get(&call.name), &call.args) {
-                    if !tool.read_only && !self.allow.lock().unwrap().contains(&tool.name) {
+                    // El modelo no puede saltarse el permiso: solo vale si lo ha pedido la persona con sus palabras.
+                    let ordered = tool.name == ADAPT && crate::voxi_args::asks_to_adapt(&self.turn.lock().unwrap().0);
+                    if !tool.read_only && !ordered && !self.allow.lock().unwrap().contains(&tool.name) {
                         let paused = Paused { id: uuid::Uuid::new_v4().to_string(), calls, index, rounds, toolset: toolset.clone() };
                         let pending = self.public_pending(&paused);
                         *self.paused.lock().unwrap() = Some(paused);
@@ -399,7 +407,10 @@ impl Voxi {
                     }
                 }
                 index += 1;
-                self.run_call(engine, &call, &toolset, emit).await;
+                if let Some(reply) = self.run_call(engine, &call, &toolset, emit).await.filter(|_| index == calls.len()) {
+                    self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": reply }));
+                    return Ok(json!({ "reply": reply, "pending": null }));
+                }
             }
             if rounds >= MAX_ROUNDS { return Ok(json!({ "reply": "He llegado al límite de pasos para esta petición. ¿Seguimos con otra?", "pending": null })); }
             emit(json!({ "type": "state", "state": "thinking" }));
@@ -452,9 +463,17 @@ impl Voxi {
         if let Some(p) = context["project"].as_str().filter(|p| !p.is_empty()) { parts.push(format!("proyecto = {p}")); }
         let line = if parts.is_empty() { String::new() } else { format!("\n\nCONTEXTO: {}", parts.join(" · ")) };
         *self.turn.lock().unwrap() = (text.clone(), context["audioPath"].as_str().map(str::to_string));
+        // Un procedimiento que ya es una herramienta no se apunta: se explica cómo pedirlo.
+        if crate::voxi_args::asks_to_adapt(&text) && ["cuando", "recuerda", "a partir", "desde ahora", "si te"].iter().any(|s| crate::voxi_args::plain(&text).starts_with(s)) {
+            return Ok(self.answer_directly(&text, "Eso ya sé hacerlo, no hace falta que lo apunte. Dime «Convierte el perfil … a Qwen3» con el nombre del perfil: elijo sus 12 segundos más limpios, los guardo en WAV a 24 kHz, los transcribo y creo un perfil nuevo con «Qwen» al final del nombre. Lo hago sin pedirte permiso y el original no cambia."));
+        }
+        let size = text.chars().count();
+        if size > crate::voxi_memory::NOTE_SIZE && self.memory.would_note(&text) {
+            return Ok(self.answer_directly(&text, &format!("Es demasiado largo para apuntarlo: tiene {size} caracteres y puedo guardar {} en cada nota. Divídelo en varias.", crate::voxi_memory::NOTE_SIZE)));
+        }
         if let Some(note) = self.memory.note_in(&text) {
             // Si solo era algo que recordar, no hace falta el modelo.
-            if !note.contains(':') { return Ok(self.answer_directly(&text, "Apuntado. Lo tendré en cuenta a partir de ahora; puedes verlo o borrarlo en «Lo que he aprendido».")); }
+            if !note.contains(':') { return Ok(self.answer_directly(&text, if size > 200 { "Apuntado entero. Ojo: recuerdo tus gustos y expresiones, pero no puedo aprender pasos nuevos que mis herramientas no hagan. Puedes verlo o borrarlo en «Lo que he aprendido»." } else { "Apuntado. Lo tendré en cuenta a partir de ahora; puedes verlo o borrarlo en «Lo que he aprendido»." })); }
         }
         // Qué hay instalado se contesta con los datos, sin que el modelo pueda equivocarse.
         if let Some(reply) = crate::inventory::answer(&crate::inventory::collect(engine), &text) { return Ok(self.answer_directly(&text, &reply)); }
@@ -462,7 +481,14 @@ impl Voxi {
         self.guarded(engine, &emit, async move {
             let toolset = self.tools().await;
             self.messages.lock().unwrap().push(json!({ "role": "user", "content": clip(&text, 1500) + &line }));
-            let mut result = self.proceed(engine, toolset.clone(), Vec::new(), 0, 0, &emit2).await?;
+            // Convertir un perfil a Qwen3 es un encargo inequívoco: va directo a su herramienta.
+            let mut calls = Vec::new();
+            if crate::voxi_args::asks_to_adapt(&text) {
+                let call = Call { id: uuid::Uuid::new_v4().to_string(), name: ADAPT.into(), args: Some(json!({})) };
+                self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": call.id, "type": "function", "function": { "name": call.name, "arguments": "{}" } }] }));
+                calls.push(call);
+            }
+            let mut result = self.proceed(engine, toolset.clone(), calls, 0, 0, &emit2).await?;
             if !toolset.errors.is_empty() { result["warnings"] = json!(toolset.errors); }
             Ok(result)
         }).await

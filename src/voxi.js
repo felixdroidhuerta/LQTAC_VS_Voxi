@@ -101,6 +101,7 @@
     row.className = 'tool ' + (data.ok ? 'ok' : 'fail');
     row.textContent = data.ok ? data.title : `${data.title}: ${data.error}`;
     if (data.audio) audioCard(data.audio, data.title);
+    if (data.ok && data.name === 'voice_adapt_profile_to_qwen') refreshCloneProfiles();
     // Las voces que genera Voxi también aparecen en el panel «Última locución».
     if (data.ok && data.generation && window.showGenerationReport) window.showGenerationReport({ state: 'success', engine: data.generation.engine, voice: data.generation.voice, backend: data.generation.backend, seconds: data.generation.elapsed_seconds });
     setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado', { settle: data.ok ? 1600 : 0 });
@@ -259,7 +260,7 @@
   document.body.append(memoryDialog);
   const memoryList = memoryDialog.querySelector('.voxi-memory-list'), memoryToggle = memoryDialog.querySelector('input'), clearMemory = memoryDialog.querySelector('[data-clear]');
   const ENGINE_LABELS = { edge: 'Edge TTS', azure: 'Azure Speech', qwen: 'Qwen TTS', melo: 'MeloTTS', matxa: 'Matxa', clone: 'voz clonada', whispercpp: 'Whisper.cpp', fasterwhisper: 'faster-whisper' };
-  const TOOL_LABELS = { voice_generate_audition: 'prueba de voz', voice_generate_narration: 'narración', voice_generate_batch: 'narraciones por escenas', voice_transcribe: 'transcribir', voice_convert_audio: 'convertir', voice_merge_audio: 'fusionar', voice_split_audio: 'dividir', voice_render_audio: 'editar' };
+  const TOOL_LABELS = { voice_generate_audition: 'prueba de voz', voice_generate_narration: 'narración', voice_generate_batch: 'narraciones por escenas', voice_transcribe: 'transcribir', voice_adapt_profile_to_qwen: 'convertir perfil a Qwen3', voice_convert_audio: 'convertir', voice_merge_audio: 'fusionar', voice_split_audio: 'dividir', voice_render_audio: 'editar' };
   function memoryRow(text, detail, id) {
     const row = document.createElement('div'); row.className = 'voxi-memory-item';
     const words = document.createElement('div'), title = document.createElement('span'), small = document.createElement('small');

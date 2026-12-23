@@ -218,6 +218,12 @@ pub fn only_announces(reply: &str) -> bool {
 }
 
 const REMOVE: [&str; 6] = ["quit", "cort", "recort", "elimin", "borr", "suprim"];
+/// «Convierte el perfil Marta a Qwen3». Es un encargo completo: se hace sin pedir permiso porque solo añade un perfil.
+pub fn asks_to_adapt(said: &str) -> bool {
+    let text = plain(said);
+    has(&text, &["convert", "conviert", "pasa", "pase", "adapt", "prepar"]) && (mentions(&text, "qwen") || mentions(&text, "qwen3") || mentions(&text, "qwen 3")) && has(&text, &["perfil"]) && !said.contains(':')
+}
+
 /// Quitar un tramo y dividir se confunden con facilidad: «quita del segundo 1 al 2» no es dividir en dos puntos.
 pub fn right_tool(name: &str, said: &str) -> Option<&'static str> {
     let text = plain(said);
@@ -303,6 +309,19 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, acti
                 adjustments(scene, &plain(before), before);
             }
             a = json!({ "scenes": scenes });
+        }
+        "voice_adapt_profile_to_qwen" => {
+            let inventory = inventory::collect(engine);
+            let list: Vec<(String, bool)> = inventory["profiles"].as_array().into_iter().flatten().filter_map(|p| Some((p["name"].as_str()?.to_string(), p["engines"].as_array().is_some_and(|e| e.len() == 1)))).collect();
+            let long: Vec<&String> = list.iter().filter(|(_, only)| *only).map(|(n, _)| n).collect();
+            let wanted = plain(a["profile"].as_str().unwrap_or(""));
+            let named = list.iter().map(|(n, _)| n).filter(|n| mentions(&said, &plain(n))).max_by_key(|n| n.len()).or_else(|| list.iter().map(|(n, _)| n).find(|n| plain(n) == wanted));
+            a = json!({ "profile": match named {
+                Some(n) => n,
+                None if long.len() == 1 => long[0],
+                None if long.is_empty() => return err("No tienes ningún perfil que haya que convertir: todos sirven ya para Qwen3."),
+                None => return err(format!("¿Qué perfil convierto? Con muestra larga tienes: {}.", long.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", "))),
+            } });
         }
         "voice_analyze_audio" => a["path"] = json!(audio_path(engine, &a["path"], active, &said)?),
         "voice_transcribe" => {
@@ -399,6 +418,7 @@ mod tests {
         assert!(asks_for_action("prepárame este audio en ulaw") && only_announces("Vamos a convertir el audio.") && !only_announces("Convertido."));
         assert_eq!(effect_in("ponle voz de telefono"), Some("radio"));
         assert_eq!(right_tool("voice_split_audio", "quita del segundo 1 al 2"), Some("voice_render_audio"));
+        assert!(asks_to_adapt("Convierte el perfil Marta a Qwen3") && asks_to_adapt("pásame el perfil Félix para Qwen") && !asks_to_adapt("convierte el audio a mp3"));
         assert_eq!(right_tool("voice_split_audio", "divide en el segundo 2"), None);
         assert_eq!(named_engine("qwen y melo"), None);
     }

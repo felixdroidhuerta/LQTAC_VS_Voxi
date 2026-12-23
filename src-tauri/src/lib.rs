@@ -10,6 +10,7 @@ pub mod mcp_clients;
 pub mod mcp_server;
 pub mod paths;
 pub mod projects;
+pub mod qwen_profile;
 pub mod stt;
 pub mod tools;
 pub mod tts;

@@ -35,6 +35,8 @@ Desinstalar un componente borra solo sus archivos: tus proyectos, audios y perfi
 
 - Ábrelo con el botón redondo de asistente, abajo a la derecha, o con "Voxi · asistente" en el menú lateral. El panel flota, se arrastra por la cabecera y no bloquea el programa. Con el panel cerrado, el botón muestra "!" si Voxi espera tu permiso y un anillo que gira mientras trabaja.
 - Escríbele lo que quieres: "¿qué voces en español hay?", "genera una prueba con Elvira", "convierte el audio activo a WAV 16 kHz", "transcribe este audio", "divide el audio en el segundo 12".
+- Voxi recibe siempre qué motores, modelos, voces, perfiles y componentes hay de verdad en el equipo, y revisa cada petición antes de pedir permiso: si falta un motor o un archivo, lo dice en vez de fallar a mitad.
+- Aprende de ti: guarda lo que le pides recordar («Recuerda que…», «Cuando te diga…»), cómo pides las cosas que apruebas y la voz que más usas. No vuelve a entrenar el modelo: se lo enseña en cada petición. Está en `data/voxi/memory.json`, sin textos de locuciones ni rutas, y se ve, se borra o se apaga con el botón 🧠. Se conserva al desinstalar si conservas tus datos.
 - Voxi conoce el audio activo, la pantalla y el proyecto abiertos. "Este audio" es el audio activo.
 - Consulta datos por su cuenta (catálogo de voces, análisis, proyectos), pero antes de crear cualquier archivo te enseña lo que va a hacer y espera a que pulses Hacer. Puedes marcar "No preguntar más en esta conversación" para esa herramienta. Voxi no puede borrar proyectos ni crear perfiles de clonación: eso lo haces tú desde sus pantallas.
 - Los audios que genera aparecen en el chat con "Abrir en el editor" (lo carga como nueva toma) y "Mostrar archivo".

@@ -513,7 +513,8 @@ fn uninstall(app: &AppHandle, dir: &Path, delete_data: bool) -> Result<(), Strin
     if delete_data {
         gone.push(data.clone());
     } else {
-        gone.extend(["stt", "mcp", "voxi"].iter().map(|d| data.join(d)));
+        // `data/voxi` se conserva: guarda lo que Voxi ha aprendido y sus ajustes.
+        gone.extend(["stt", "mcp"].iter().map(|d| data.join(d)));
     }
     gone.push(dir.join(UNINSTALLER));
     gone.extend(shortcuts(app));

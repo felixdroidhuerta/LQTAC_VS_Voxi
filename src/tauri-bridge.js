@@ -86,6 +86,10 @@
     saveServers: text => call('voxi:saveServers', text),
     importClaudeServers: text => call('voxi:importClaudeServers', text),
     speak: text => call('voxi:speak', text),
+    memory: () => call('voxi:memory'),
+    memoryEnabled: value => call('voxi:memoryEnabled', value),
+    memoryDelete: id => call('voxi:memoryDelete', id),
+    memoryClear: () => call('voxi:memoryClear'),
     onEvent: subscribe('voxi:event')
   });
 

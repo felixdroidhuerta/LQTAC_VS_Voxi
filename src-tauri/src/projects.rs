@@ -80,12 +80,14 @@ impl Projects {
     pub fn save(&self, layout: &Layout, mut data: Value) -> R<Value> {
         if data["project_format"] != "tacvs" { return err("Formato de proyecto no válido."); }
         let overwrite = data.get("__overwrite").and_then(Value::as_bool).unwrap_or(false);
-        if let Some(map) = data.as_object_mut() { map.remove("__overwrite"); }
+        // El nombre se acaba de escribir a mano: se pregunta aunque sea el del proyecto abierto.
+        let ask = data.get("__ask").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(map) = data.as_object_mut() { map.remove("__overwrite"); map.remove("__ask"); }
         std::fs::create_dir_all(&layout.projects).map_err(|e| e.to_string())?;
         let name = data["project_name"].as_str().unwrap_or("mi_proyecto").to_string();
         let requested = layout.projects.join(file_name(&name));
         let mut current = self.current.lock().unwrap();
-        if requested.exists() && !overwrite && current.as_deref() != Some(requested.as_path()) {
+        if requested.exists() && !overwrite && (ask || current.as_deref() != Some(requested.as_path())) {
             return Ok(json!({ "canceled": false, "conflict": true, "filePath": requested.to_string_lossy(), "projectName": name }));
         }
         // Con otro nombre se guarda un proyecto nuevo; el que estaba abierto no se toca.
@@ -206,6 +208,10 @@ mod tests {
         assert_eq!(projects.save(&layout, json!({ "project_format": "tacvs", "project_name": "Mi: proyecto" })).unwrap()["conflict"], true);
         assert!(projects.open(&layout, "/etc/passwd.tacvs").is_err());
         projects.open(&layout, &path).unwrap();
+        // Con el proyecto abierto se guarda sin preguntar, salvo que se acabe de escribir ese nombre.
+        let mut typed = saved["data"].clone();
+        typed["__ask"] = json!(true);
+        assert_eq!(projects.save(&layout, typed).unwrap()["conflict"], true);
         // Otro nombre: proyecto nuevo con sus audios, y el primero sigue en su sitio.
         let mut renamed = saved["data"].clone();
         renamed["project_name"] = json!("Copia");

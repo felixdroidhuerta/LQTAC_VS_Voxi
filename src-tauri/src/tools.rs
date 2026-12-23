@@ -35,7 +35,7 @@ pub fn definitions() -> Vec<Value> {
     let g = generation_properties();
     let t = |name: &str, title: &str, description: &str, schema: Value, hints: (bool, bool)| json!({ "name": name, "title": title, "description": description, "inputSchema": schema, "annotations": { "readOnlyHint": hints.0, "destructiveHint": hints.1 } });
     vec![
-        t("voice_studio_status", "Estado del motor", "Comprueba FFmpeg, motores y carpetas de VS Voxi.", obj(json!({}), &[]), READ),
+        t("voice_studio_status", "Estado del motor", "Dice qué hay instalado en este equipo: motores de voz, clonación y transcripción con sus modelos, perfiles, componentes, FFmpeg y carpetas.", obj(json!({}), &[]), READ),
         t("voice_catalog", "Catálogo de voces", "Consulta motores, modelos, idiomas, voces, perfiles y formatos realmente disponibles. Debe usarse antes de elegir una voz.", obj(json!({ "engine": { "type": "string" }, "include_voices": { "type": "boolean", "default": true }, "locale": { "type": "string", "description": "Filtra las voces Edge por idioma, p. ej. es-ES." } }), &[]), READ),
         t("voice_generate_audition", "Prueba de voz", "Genera una prueba corta para que el usuario pueda escoger narrador.", obj(g.clone(), &["text", "engine", "voice"]), WRITE),
         t("voice_generate_narration", "Generar narración", "Genera una narración y un manifiesto con metadatos listos para Cinema Studio.", obj(g.clone(), &["text", "engine"]), WRITE),
@@ -155,7 +155,7 @@ fn start_batch(engine: &Arc<Engine>, args: &Value) -> R<Value> {
 pub async fn call(engine: &Arc<Engine>, name: &str, args: Value) -> R<Value> {
     let layout = &engine.layout;
     match name {
-        "voice_studio_status" => { let mut s = tts::status(layout); s["mcp"] = json!({ "output_root": layout.outputs.to_string_lossy() }); Ok(s) }
+        "voice_studio_status" => { let mut s = tts::status(layout); s["installed"] = crate::inventory::collect(engine); s["mcp"] = json!({ "output_root": layout.outputs.to_string_lossy() }); Ok(s) }
         "voice_catalog" => {
             let mut result = tts::catalog(layout, &engine.http, &args).await;
             if let Some(locale) = args["locale"].as_str().map(str::to_lowercase) {

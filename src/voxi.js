@@ -23,7 +23,7 @@
 
   const panel = document.createElement('section');
   panel.id = 'voxi-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Asistente Voxi');
-  panel.innerHTML = `<header><div class="voxi-avatar" role="img" aria-label="Voxi"><div class="voxi-sprite"></div></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><form id="voxi-form"><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form>`;
+  panel.innerHTML = `<header><div class="voxi-avatar" role="img" aria-label="Voxi"><div class="voxi-sprite"></div></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-memory" title="Lo que he aprendido de ti" aria-label="Lo que he aprendido de ti">🧠</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><form id="voxi-form"><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form>`;
   document.body.append(panel);
 
   // Botón de asistente (flotante, abajo a la derecha): abre y cierra el panel y avisa si Voxi espera permiso.
@@ -147,7 +147,7 @@
   }
   function installCard() {
     const box = document.createElement('div'); box.className = 'voxi-install';
-    box.innerHTML = '<strong>Mi cerebro todavía no está instalado</strong><span>Es un componente opcional de unos 1,3 GB que funciona sin conexión. Mientras tanto puedes usar todas las herramientas desde los menús.</span>';
+    box.innerHTML = '<strong>Mi cerebro todavía no está instalado</strong><span>Es un componente opcional de unos 1,9 GB que funciona sin conexión. Mientras tanto puedes usar todas las herramientas desde los menús.</span>';
     const button = document.createElement('button'); button.type = 'button'; button.className = 'primary-button small'; button.textContent = 'Ir a Componentes';
     button.onclick = () => { showScreen('settings'); document.querySelector('#components-panel')?.scrollIntoView({ behavior: 'smooth' }); };
     box.append(button); log.append(box); scroll();
@@ -225,7 +225,7 @@
       } else {
         setSprite('idle');
         bubble('bot', '¡Hola! Soy Voxi. Dime qué quieres hacer con tu voz o tu audio.');
-        chips(['Dime qué voces en español hay', 'Genera una prueba con Elvira: «Hola, soy Voxi»', 'Convierte el audio activo a WAV 16 kHz', 'Transcribe el audio activo']);
+        chips(['¿Qué motores y perfiles tengo?', 'Genera una prueba con Elvira: «Hola, soy Voxi»', 'Convierte el audio activo a WAV 16 kHz', 'Transcribe el audio activo']);
       }
     } else setSprite(working ? sprite : restingSprite());
     if (!working) input.focus();
@@ -252,6 +252,36 @@
     Object.assign(panel.style, { left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto' });
   });
   header.addEventListener('pointerup', () => { drag = null; });
+
+  // ---------- Lo que ha aprendido ----------
+  const memoryDialog = document.createElement('dialog'); memoryDialog.className = 'voxi-servers-dialog voxi-memory-dialog';
+  memoryDialog.innerHTML = '<div class="panel-heading"><div><span class="step-badge gold">VOXI</span><h3>Lo que he aprendido</h3></div></div><p>Me fijo en cómo pides las cosas y en lo que apruebas. Se guarda solo en este equipo, sin el texto de tus locuciones ni las rutas de tus archivos. Para enseñarme algo, dímelo en el chat: «Recuerda que…» o «Cuando te diga la de siempre, es la voz de Álvaro».</p><label class="voxi-memory-toggle"><input type="checkbox"> Aprender de mis peticiones</label><div class="voxi-memory-list"></div><div class="row"><button type="button" class="secondary-button" data-clear>Borrar todo</button><button type="button" class="primary-button" data-close>Cerrar</button></div>';
+  document.body.append(memoryDialog);
+  const memoryList = memoryDialog.querySelector('.voxi-memory-list'), memoryToggle = memoryDialog.querySelector('input'), clearMemory = memoryDialog.querySelector('[data-clear]');
+  const ENGINE_LABELS = { edge: 'Edge TTS', azure: 'Azure Speech', qwen: 'Qwen TTS', melo: 'MeloTTS', matxa: 'Matxa', clone: 'voz clonada', whispercpp: 'Whisper.cpp', fasterwhisper: 'faster-whisper' };
+  const TOOL_LABELS = { voice_generate_audition: 'prueba de voz', voice_generate_narration: 'narración', voice_generate_batch: 'narraciones por escenas', voice_transcribe: 'transcribir', voice_convert_audio: 'convertir', voice_merge_audio: 'fusionar', voice_split_audio: 'dividir', voice_render_audio: 'editar' };
+  function memoryRow(text, detail, id) {
+    const row = document.createElement('div'); row.className = 'voxi-memory-item';
+    const words = document.createElement('div'), title = document.createElement('span'), small = document.createElement('small');
+    title.textContent = text; small.textContent = detail; words.append(title, small); row.append(words);
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'icon-button danger'; remove.textContent = '✕'; remove.title = 'Olvidar'; remove.setAttribute('aria-label', `Olvidar: ${text}`);
+    remove.onclick = async () => showMemory(await window.voxi.memoryDelete(id));
+    row.append(remove); return row;
+  }
+  function showMemory(data) {
+    memoryToggle.checked = data.enabled; clearMemory.disabled = !data.notes.length && !data.examples.length; clearMemory.textContent = 'Borrar todo';
+    const heading = text => Object.assign(document.createElement('h4'), { textContent: text });
+    const rows = [];
+    if (data.notes.length) rows.push(heading('Me has pedido que recuerde'), ...data.notes.map(n => memoryRow(n.text, 'Lo tengo en cuenta siempre', n.id)).reverse());
+    if (data.examples.length) rows.push(heading('Cómo pides las cosas'), ...data.examples.map(e => memoryRow(e.phrase, [TOOL_LABELS[e.tool] || e.tool, ENGINE_LABELS[e.args.engine], e.args.profile || e.args.voice, e.args.effect !== 'none' && e.args.effect, e.times > 1 && `${e.times} veces`].filter(Boolean).join(' · '), e.id)).reverse());
+    if (!rows.length) rows.push(Object.assign(document.createElement('p'), { textContent: 'Todavía no he aprendido nada.' }));
+    memoryList.replaceChildren(...rows);
+  }
+  q('#voxi-memory').onclick = async () => { try { showMemory(await window.voxi.memory()); memoryDialog.showModal(); } catch (error) { note(error.message); } };
+  memoryToggle.onchange = async () => showMemory(await window.voxi.memoryEnabled(memoryToggle.checked));
+  // Segundo clic para confirmar, sin abrir otra ventana encima.
+  clearMemory.onclick = async () => { if (clearMemory.textContent === 'Borrar todo') { clearMemory.textContent = '¿Seguro? Pulsa otra vez'; return; } showMemory(await window.voxi.memoryClear()); };
+  memoryDialog.querySelector('[data-close]').onclick = () => memoryDialog.close();
 
   // ---------- Servidores MCP externos ----------
   const dialog = document.createElement('dialog'); dialog.className = 'voxi-servers-dialog';

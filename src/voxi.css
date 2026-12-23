@@ -60,3 +60,12 @@
 @keyframes voxi-pulse { 0%, 100% { opacity: .4; transform: scale(1); } 50% { opacity: 1; transform: scale(1.05); } }
 @keyframes voxi-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { #voxi-launcher::before { animation: none !important; } }
+.voxi-memory-list { max-height: 46vh; overflow: auto; margin-top: 8px; }
+.voxi-memory-list h4 { margin: 14px 0 6px; font-size: 12px; color: var(--muted); }
+.voxi-memory-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; margin-bottom: 6px; border: 1px solid #2d2448; border-radius: 10px; }
+.voxi-memory-item > div { min-width: 0; }
+.voxi-memory-item span { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.voxi-memory-item small { color: var(--muted); font-size: 11px; }
+.voxi-memory-item .icon-button { flex: none; }
+.voxi-memory-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.voxi-memory-toggle input { width: auto; }

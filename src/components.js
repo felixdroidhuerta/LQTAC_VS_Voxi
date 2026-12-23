@@ -33,7 +33,8 @@
         const remove = document.createElement('button'); remove.className = 'secondary-button'; remove.textContent = 'Desinstalar';
         remove.disabled = !!status.busy;
         remove.onclick = async () => {
-          if (!window.confirm(`¿Desinstalar ${item.title}? Se borrarán sus archivos; tus proyectos y perfiles se conservan.`)) return;
+          const answer = await openProjectModal({ title: `Desinstalar ${item.title}`, message: 'Se borrarán sus archivos. Tus proyectos y perfiles se conservan.', showCancel: true, confirmText: 'Desinstalar' });
+          if (!answer?.confirmed) return;
           try { render(await window.vsComponents.uninstall(item.id)); say(`${item.title} desinstalado.`); } catch (error) { say(error.message); }
         };
         actions.append(remove);

@@ -36,6 +36,15 @@
     $1('#project-name-input').value = 'Prueba de guardado'; currentProject.takes.push({ id: 'take_099', name: 'Perdida', _source_path: '/no/existe.mp3' }); await click('#save-project', 0); await until(() => !$1('#project-modal').hidden);
     check('guarda el proyecto', $1('#project-modal-title').textContent === 'Guardado correcto' && $1('#project-modal-message').textContent.includes('Perdida')); await step('01e-guardado'); await click('#project-modal-confirm');
     $1('#project-name-input').value = 'Otro nombre'; await click('#save-project', 0); await until(() => !$1('#project-modal').hidden); check('guarda con otro nombre', currentProjectFilePath.endsWith('Otro_nombre.tacvs') || currentProjectFilePath.endsWith('Otro nombre.tacvs')); await click('#project-modal-confirm');
+    // Guardar otra vez no pregunta; volver a escribir un nombre que ya existe, sí, también tras «Nuevo». Cancelar no borra.
+    const modal = async (q, answer) => { await click(q, 0); await until(() => !$1('#project-modal').hidden, 4000); const title = $1('#project-modal-title').textContent; await click(answer); return title; };
+    const typeName = name => { $1('#project-name-input').value = name; $1('#project-name-input').dispatchEvent(new Event('input')); };
+    const again = await modal('#save-project', '#project-modal-confirm'); typeName('Otro nombre'); const same = await modal('#save-project', '#project-modal-cancel');
+    await click('#new-project', 600); typeName('Otro nombre'); const repeated = await modal('#save-project', '#project-modal-cancel'); check(`pregunta si el nombre ya existe (${again} · ${same} · ${repeated})`, again === 'Guardado correcto' && same === 'Proyecto ya existente' && repeated === same);
+    showScreen('projects'); await refreshProjects(); const saved = document.querySelectorAll('.project-row').length; const asked = await modal('.project-row .danger', '#project-modal-cancel'); await refreshProjects(); check('cancelar no borra el proyecto', asked === 'Borrar proyecto' && saved === 2 && document.querySelectorAll('.project-row').length === 2);
+    await modal('.project-row .danger', '#project-modal-confirm'); await until(() => document.querySelectorAll('.project-row').length === 1, 4000); check('borrar lo borra', document.querySelectorAll('.project-row').length === 1);
+    const pair = window.__VSVOXI_TONE__.replace('voz_de_prueba', 'dos_canales'); await loadAudioInEditor(pair, window.voiceStudio.toUrl(pair), 'Dos canales'); focusEditor('effects'); await wait(400); check('dos ondas en estéreo', waveformChannels.length === 2 && $1('#waveform-info').textContent.includes('2 canales')); await step('01j-dos-canales');
+    await loadAudioInEditor(tone, window.voiceStudio.toUrl(tone), 'Audio de prueba');
     focusEditor('effects'); await setZoom(1.25); await wait(400); await step('01f-zoom'); check('zoom', $1('#zoom-reset').textContent === '125 %'); await setZoom(1.5); await wait(400); await step('01g-zoom150'); showScreen('generation'); await wait(300); await step('01h-generacion150'); check('sin desbordar al 150 %', document.documentElement.scrollWidth <= innerWidth && $1('.content').scrollWidth <= $1('.content').clientWidth + 1); await setZoom(2); await wait(300); await step('01i-zoom200'); await setZoom(1);
     const failed = checks.filter(([, ok]) => !ok).map(([name]) => name); await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `${checks.length - failed.length}/${checks.length} comprobaciones del editor. ${failed.length ? 'FALLAN: ' + failed.join('; ') : ''}` });
     for (const name of ['clone', 'stt', 'projects', 'editor', 'generation']) { showScreen(name); await wait(200); await step('10-' + name); }
@@ -55,7 +64,12 @@
     await until(() => !!document.querySelector('.voxi-audio'));
     await wait(600);
     await wait(1800); await step('06-voxi-hecho');
-    const ok = playerOk && !failed.length && document.querySelectorAll('.voxi-audio').length === 1 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
+    // Lo aprendido: la conversión aprobada, una nota dicha en el chat, y borrar ambas.
+    document.querySelector('#voxi-input').value = 'Cuando te diga la de siempre me refiero a Álvaro'; document.querySelector('#voxi-form').requestSubmit(); await until(() => [...document.querySelectorAll('#voxi-log .bot')].some(b => b.textContent.startsWith('Apuntado')));
+    document.querySelector('#voxi-memory').click(); await wait(600); await step('07-voxi-aprendido'); const items = () => document.querySelectorAll('.voxi-memory-item').length; const learned = items();
+    document.querySelector('.voxi-memory-item .icon-button').click(); await wait(400); const one = items(); const clear = document.querySelector('.voxi-memory-dialog [data-clear]'); clear.click(); clear.click(); await wait(400); const memoryOk = learned === 2 && one === 1 && items() === 0; document.querySelector('.voxi-memory-dialog [data-close]').click();
+    if (!memoryOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA lo aprendido: ${learned}/${one}/${items()}` });
+    const ok = memoryOk && playerOk && !failed.length && document.querySelectorAll('.voxi-audio').length === 1 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
     await step(ok ? 'OK' : 'FALLO');
   } catch (error) { await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: String(error?.stack || error) }).catch(() => {}); await step('ERROR'); console.error(error); }
 })();

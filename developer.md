@@ -17,6 +17,9 @@
 | `src-tauri/src/projects.rs` | Proyectos `.tacvs` con caché de resúmenes y rutas confinadas a `data/projects`. |
 | `src-tauri/src/tools.rs` | Las 18 herramientas MCP con `annotations`, manifiestos para Cinema Studio y lotes por escenas. |
 | `src-tauri/src/mcp_server.rs`, `mcp_client.rs`, `mcp_clients.rs` | Servidor stdio, cliente para servidores externos y registro en Claude Code/Codex. |
+| `src-tauri/src/inventory.rs` | Qué hay instalado de verdad (motores, modelos, perfiles, transcripción, componentes). Va en las instrucciones de Voxi y en `voice_studio_status`. |
+| `src-tauri/src/voxi_args.rs` | Corrige y completa los argumentos que propone el modelo (rutas, voces, perfiles, formatos, ajustes no pedidos) antes del permiso, o devuelve el motivo escrito para la persona. |
+| `src-tauri/src/voxi_memory.rs` | Lo que Voxi aprende (`data/voxi/memory.json`): notas, peticiones aprobadas y voz habitual. |
 | `src-tauri/src/voxi.rs` | llama-server, bucle de herramientas, permisos, ajustes y servidores externos. |
 | `src-tauri/src/components.rs` | Componentes opcionales desde Releases (SHA-256 por parte y total, ZIP sin rutas peligrosas, sustitución con vuelta atrás). |
 | `src-tauri/src/webview2.rs` | Comprueba WebView2 antes de abrir ventanas y, si falta, obliga a instalarlo (lo usa también el instalador). |

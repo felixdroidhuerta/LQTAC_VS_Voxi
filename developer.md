@@ -20,6 +20,7 @@
 | `src-tauri/src/qwen_profile.rs` | Convierte un perfil con muestra larga en uno para Qwen3: mejor tramo, WAV a 24 kHz, transcripción y perfil «… Qwen». |
 | `src-tauri/src/inventory.rs` | Qué hay instalado de verdad (motores, modelos, perfiles, transcripción, componentes). Va en las instrucciones de Voxi y en `voice_studio_status`. |
 | `src-tauri/src/voxi_args.rs` | Corrige y completa los argumentos que propone el modelo (rutas, voces, perfiles, formatos, ajustes no pedidos) antes del permiso, o devuelve el motivo escrito para la persona. |
+| `src-tauri/src/voxi_processes.rs` | Procesos de Voxi: pasos encadenados con nombre, cómo se entienden desde el chat y su ejecución. |
 | `src-tauri/src/voxi_memory.rs` | Lo que Voxi aprende (`data/voxi/memory.json`): notas, peticiones aprobadas y voz habitual. |
 | `src-tauri/src/voxi.rs` | llama-server, bucle de herramientas, permisos, ajustes y servidores externos. |
 | `src-tauri/src/components.rs` | Componentes opcionales desde Releases (SHA-256 por parte y total, ZIP sin rutas peligrosas, sustitución con vuelta atrás). |

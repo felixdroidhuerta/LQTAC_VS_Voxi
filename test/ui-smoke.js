@@ -64,12 +64,18 @@
     await until(() => !!document.querySelector('.voxi-audio'));
     await wait(600);
     await wait(1800); await step('06-voxi-hecho');
+    // Procesos: enseñarlo en el chat, repasarlo, guardarlo y ejecutarlo sobre el audio activo.
+    const ask = async text => { document.querySelector('#voxi-input').value = text; document.querySelector('#voxi-form').requestSubmit(); };
+    const box = document.querySelector('.voxi-process-dialog'); await ask('Cuando te diga aviso centralita: quita los primeros 1,5 segundos, ponle efecto radio y pásalo a WAV 8 kHz'); await until(() => box.open); await step('08-voxi-proceso');
+    const understood = box.querySelectorAll('.voxi-steps li').length; box.querySelector('[data-save]').click(); await until(() => box.querySelectorAll('.voxi-memory-item').length === 1); await step('08b-voxi-procesos'); box.querySelector('.voxi-memory-item .primary-button').click();
+    await until(() => !!document.querySelector('.voxi-card')); await step('08c-voxi-proceso-permiso'); document.querySelector('.voxi-card .primary-button').click(); await until(() => [...document.querySelectorAll('#voxi-log .bot')].some(b => b.textContent.includes('3 pasos hechos'))); await step('08d-voxi-proceso-hecho');
+    const processOk = understood === 3 && document.querySelectorAll('.voxi-audio').length === 2; if (!processOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA procesos: ${understood} pasos` });
     // Lo aprendido: la conversión aprobada, una nota dicha en el chat, y borrar ambas.
     document.querySelector('#voxi-input').value = 'Cuando te diga la de siempre me refiero a Álvaro'; document.querySelector('#voxi-form').requestSubmit(); await until(() => [...document.querySelectorAll('#voxi-log .bot')].some(b => b.textContent.startsWith('Apuntado')));
-    document.querySelector('#voxi-memory').click(); await wait(600); await step('07-voxi-aprendido'); const items = () => document.querySelectorAll('.voxi-memory-item').length; const learned = items();
-    document.querySelector('.voxi-memory-item .icon-button').click(); await wait(400); const one = items(); const clear = document.querySelector('.voxi-memory-dialog [data-clear]'); clear.click(); clear.click(); await wait(400); const memoryOk = learned === 2 && one === 1 && items() === 0; document.querySelector('.voxi-memory-dialog [data-close]').click();
+    document.querySelector('#voxi-memory').click(); await wait(600); await step('07-voxi-aprendido'); const items = () => document.querySelectorAll('.voxi-memory-dialog .voxi-memory-item').length; const learned = items();
+    document.querySelector('.voxi-memory-dialog .voxi-memory-item .icon-button').click(); await wait(400); const one = items(); const clear = document.querySelector('.voxi-memory-dialog [data-clear]'); clear.click(); clear.click(); await wait(400); const memoryOk = learned === 2 && one === 1 && items() === 0; document.querySelector('.voxi-memory-dialog [data-close]').click();
     if (!memoryOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA lo aprendido: ${learned}/${one}/${items()}` });
-    const ok = memoryOk && playerOk && !failed.length && document.querySelectorAll('.voxi-audio').length === 1 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
+    const ok = processOk && memoryOk && playerOk && !failed.length && document.querySelectorAll('.voxi-audio').length === 2 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
     await step(ok ? 'OK' : 'FALLO');
   } catch (error) { await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: String(error?.stack || error) }).catch(() => {}); await step('ERROR'); console.error(error); }
 })();

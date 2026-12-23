@@ -69,3 +69,13 @@
 .voxi-memory-item .icon-button { flex: none; }
 .voxi-memory-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .voxi-memory-toggle input { width: auto; }
+.voxi-process-dialog [hidden] { display: none; }
+.voxi-process-actions { display: flex; gap: 6px; flex: none; }
+.voxi-process-dialog form { display: grid; gap: 12px; }
+.voxi-steps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: 42vh; overflow: auto; }
+.voxi-steps li { border: 1px solid #2d2448; border-radius: 10px; padding: 8px; }
+.voxi-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.voxi-step select { flex: 1 1 200px; width: auto; min-width: 0; }
+.voxi-step input { width: 90px; }
+.voxi-step input.wide { flex: 1 1 100%; width: 100%; }
+.voxi-step-tools { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }

@@ -158,6 +158,9 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
         "voxi:memoryEnabled" => engine.voxi.memory.set_enabled(payload == true),
         "voxi:memoryDelete" => engine.voxi.memory.forget(Some(crate::voxi_memory::valid_id(&payload)?)),
         "voxi:memoryClear" => engine.voxi.memory.forget(None),
+        "voxi:processes" => Ok(crate::voxi_processes::view(engine).await),
+        "voxi:processSave" => { engine.voxi.processes.save(&payload)?; Ok(crate::voxi_processes::view(engine).await) }
+        "voxi:processDelete" => { engine.voxi.processes.delete(payload.as_str().unwrap_or(""))?; Ok(crate::voxi_processes::view(engine).await) }
         "voxi:servers" => Ok(json!(engine.voxi.servers_text())),
         "voxi:saveServers" => engine.voxi.save_servers(payload.as_str().unwrap_or("")).await,
         "voxi:importClaudeServers" => import_claude(payload.as_str().unwrap_or("{}")),

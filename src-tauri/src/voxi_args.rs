@@ -80,7 +80,7 @@ fn named_engine(said: &str) -> Option<&'static str> {
     if found.len() == 1 { Some(found[0]) } else { None }
 }
 
-async fn voice(engine: &Engine, a: &mut Value, said: &str) -> R<()> {
+pub async fn voice(engine: &Engine, a: &mut Value, said: &str) -> R<()> {
     let layout = &engine.layout;
     let profiles: Vec<String> = tts::list_profiles(layout).iter().filter_map(|p| p["name"].as_str().map(str::to_string)).collect();
     let same = |x: &str| { let x = plain(x); profiles.iter().find(|p| plain(p) == x).cloned() };
@@ -181,12 +181,12 @@ async fn voice(engine: &Engine, a: &mut Value, said: &str) -> R<()> {
 
 pub fn has(text: &str, roots: &[&str]) -> bool { text.split(' ').any(|w| roots.iter().any(|r| w.starts_with(r))) }
 /// Porcentaje que dice la frase («un 20%», «20 por ciento»). `raw` conserva los signos.
-fn percent(raw: &str) -> Option<f64> { regex::Regex::new(r"(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)").unwrap().captures(raw).and_then(|c| c[1].replace(',', ".").parse().ok()) }
+pub fn percent(raw: &str) -> Option<f64> { regex::Regex::new(r"(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)").unwrap().captures(raw).and_then(|c| c[1].replace(',', ".").parse().ok()) }
 const UP: [&str; 6] = ["sub", "aument", "mas alt", "fuerte", "alto", "alta"];
 const DOWN: [&str; 7] = ["baj", "reduc", "disminu", "flojo", "floja", "suave", "menos"];
 
 /// Velocidad, tono y volumen de la voz: solo si se han pedido (el modelo tiende a rellenarlos) y con el signo correcto.
-fn adjustments(a: &mut Value, request: &str, raw: &str) {
+pub fn adjustments(a: &mut Value, request: &str, raw: &str) {
     let rules: [(&str, f64, f64, &[&str], &[&str]); 3] = [
         ("rate", 50.0, 15.0, &["rapid", "veloc", "depris", "aceler", "prisa"], &["lent", "despac", "pausad"]),
         ("pitch", 100.0, 20.0, &["agud", "tono"], &["grave"]),
@@ -231,10 +231,10 @@ pub fn right_tool(name: &str, said: &str) -> Option<&'static str> {
     (name == "voice_split_audio" && !part && has(&text, &REMOVE) && spoken_cut(said, f64::MAX).is_some()).then_some("voice_render_audio")
 }
 
-fn effect_in(text: &str) -> Option<&'static str> { [("robot", "robot"), ("radio", "radio"), ("telef", "radio"), ("eco", "echo"), ("echo", "echo"), ("bitcrusher", "bitcrusher"), ("8 bits", "bitcrusher"), ("calid", "warm"), ("warm", "warm")].iter().find(|(w, _)| if w.contains(' ') { mentions(text, w) } else { has(text, &[w]) }).map(|(_, e)| *e) }
+pub fn effect_in(text: &str) -> Option<&'static str> { [("robot", "robot"), ("radio", "radio"), ("telef", "radio"), ("eco", "echo"), ("echo", "echo"), ("bitcrusher", "bitcrusher"), ("8 bits", "bitcrusher"), ("calid", "warm"), ("warm", "warm")].iter().find(|(w, _)| if w.contains(' ') { mentions(text, w) } else { has(text, &[w]) }).map(|(_, e)| *e) }
 
 /// Tramo que quitar dicho con palabras: «los primeros 2 segundos», «los últimos 3», «del segundo 1 al 2».
-fn spoken_cut(raw: &str, duration: f64) -> Option<[f64; 2]> {
+pub fn spoken_cut(raw: &str, duration: f64) -> Option<[f64; 2]> {
     let text = raw.to_lowercase().replace(['ú', 'Ú'], "u");
     let n = |t: &str| number(&json!(t));
     let find = |re: &str| regex::Regex::new(re).unwrap().captures(&text);

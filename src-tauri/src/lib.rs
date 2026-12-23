@@ -18,6 +18,7 @@ pub mod util;
 pub mod voxi;
 pub mod voxi_args;
 pub mod voxi_memory;
+pub mod voxi_processes;
 pub mod webview2;
 
 use engine::Engine;

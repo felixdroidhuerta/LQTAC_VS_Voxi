@@ -45,6 +45,7 @@ pub fn definitions() -> Vec<Value> {
         t("voice_list_clone_profiles", "Perfiles de clonación", "Lista los perfiles de clonación: voces guardadas por el usuario, con su nombre. No son motores. Una lista vacía significa que no hay ninguno.", obj(json!({}), &[]), READ),
         t("voice_save_clone_profile", "Guardar perfil de clonación", "Crea un perfil local autorizado a partir de un WAV y su transcripción exacta.", obj(json!({ "name": { "type": "string" }, "sample_path": { "type": "string" }, "reference_text": { "type": "string" }, "language": { "type": "string", "default": "es" } }), &["name", "sample_path", "reference_text"]), WRITE),
         t("voice_adapt_profile_to_qwen", "Convertir perfil a Qwen3", "Crea un perfil nuevo para Qwen3 a partir de un perfil con muestra larga: elige sus 12 segundos más limpios, los guarda en WAV a 24 kHz y los transcribe. El original no cambia.", obj(json!({ "profile": { "type": "string" } }), &["profile"]), WRITE),
+        t("voice_profile_from_audio", "Crear perfil de voz", "Crea un perfil de voz clonada a partir de cualquier audio con voz: elige sus 12 segundos más limpios, los guarda en WAV a 24 kHz y los transcribe.", obj(json!({ "input_path": { "type": "string" }, "name": { "type": "string", "description": "Nombre del perfil" }, "language": { "type": "string", "default": "es" } }), &["input_path", "name"]), WRITE),
         t("voice_transcribe", "Transcribir audio", "Transcribe un audio con Whisper.cpp o faster-whisper.", obj(json!({ "input_path": { "type": "string" }, "engine": { "type": "string", "enum": ["whispercpp", "fasterwhisper"] }, "language": { "type": "string", "default": "auto" }, "translate": { "type": "boolean" }, "model": { "type": "string" }, "executable": { "type": "string" } }), &["input_path", "engine"]), WRITE),
         t("voice_convert_audio", "Convertir audio", "Convierte un audio a uno de los perfiles devueltos por voice_catalog.", obj(json!({ "input_path": { "type": "string" }, "profile": { "type": "string" }, "name": { "type": "string" } }), &["input_path", "profile"]), WRITE),
         t("voice_merge_audio", "Fusionar audios", "Fusiona varios audios en secuencia o mezcla.", obj(json!({ "input_paths": { "type": "array", "minItems": 2, "items": { "type": "string" } }, "mode": { "type": "string", "enum": ["append", "mix", "stereo"], "default": "append", "description": "append: uno tras otro. mix: a la vez. stereo: dos audios, uno en cada canal." }, "name": { "type": "string" } }), &["input_paths"]), WRITE),
@@ -174,6 +175,7 @@ pub async fn call(engine: &Arc<Engine>, name: &str, args: Value) -> R<Value> {
         "voice_list_clone_profiles" => Ok(json!(tts::list_profiles(layout))),
         "voice_save_clone_profile" => tts::save_profile(layout, &args).await,
         "voice_adapt_profile_to_qwen" => crate::qwen_profile::create(engine, &args).await,
+        "voice_profile_from_audio" => crate::qwen_profile::from_audio(engine, &args).await,
         "voice_transcribe" => stt::transcribe(layout, &args).await,
         "voice_convert_audio" => audio::convert(layout, &args).await,
         "voice_merge_audio" => audio::merge(layout, &args).await,
@@ -211,9 +213,9 @@ pub async fn call(engine: &Arc<Engine>, name: &str, args: Value) -> R<Value> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn diecinueve_herramientas_con_anotaciones() {
+    fn veinte_herramientas_con_anotaciones() {
         let tools = super::definitions();
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
         assert!(tools.iter().all(|t| t["annotations"]["readOnlyHint"].is_boolean()));
         assert_eq!(tools.iter().filter(|t| t["annotations"]["destructiveHint"] == true).count(), 1);
     }

@@ -151,7 +151,7 @@ pub fn answer(inventory: &Value, said: &str) -> Option<String> {
     }
     if everything || profiles {
         let list: Vec<String> = inventory["profiles"].as_array().into_iter().flatten().map(|p| format!("«{}»{}", p["name"].as_str().unwrap_or(""), if p["engines"].as_array().is_some_and(|e| e.len() == 1) { " (solo con OpenVoice)" } else { "" })).collect();
-        out.push(if list.is_empty() { "No tienes ningún perfil de voz clonada. Se crea en Clonador de voz con un WAV de 3 a 12 segundos y su transcripción.".into() } else { format!("{} de voz clonada: {}.", if list.len() == 1 { "Tienes un perfil".to_string() } else { format!("Tienes {} perfiles", list.len()) }, names(list)) });
+        out.push(if list.is_empty() { "No tienes ningún perfil de voz clonada. Adjúntame un audio con 📎 y dime «crea un perfil», o hazlo en Clonador de voz.".into() } else { format!("{} de voz clonada: {}.", if list.len() == 1 { "Tienes un perfil".to_string() } else { format!("Tienes {} perfiles", list.len()) }, names(list)) });
     }
     Some(out.join(" "))
 }

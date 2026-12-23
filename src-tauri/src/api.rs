@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-const AUDIO_EXT: [&str; 10] = ["mp3", "wav", "flac", "m4a", "mp4", "ogg", "aac", "ulaw", "alaw", "sln"];
+pub const AUDIO_EXT: [&str; 10] = ["mp3", "wav", "flac", "m4a", "mp4", "ogg", "aac", "ulaw", "alaw", "sln"];
 
 async fn pick(app: &AppHandle, title: String, filters: Vec<(String, Vec<String>)>, mode: &'static str) -> Vec<PathBuf> {
     let app = app.clone();
@@ -158,6 +158,7 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
         "voxi:memoryEnabled" => engine.voxi.memory.set_enabled(payload == true),
         "voxi:memoryDelete" => engine.voxi.memory.forget(Some(crate::voxi_memory::valid_id(&payload)?)),
         "voxi:memoryClear" => engine.voxi.memory.forget(None),
+        "voxi:attach" => crate::voxi_files::check(engine, &payload).await,
         "voxi:processes" => Ok(crate::voxi_processes::view(engine).await),
         "voxi:processSave" => { engine.voxi.processes.save(&payload)?; Ok(crate::voxi_processes::view(engine).await) }
         "voxi:processDelete" => { engine.voxi.processes.delete(payload.as_str().unwrap_or(""))?; Ok(crate::voxi_processes::view(engine).await) }

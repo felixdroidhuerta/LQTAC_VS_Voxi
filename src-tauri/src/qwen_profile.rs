@@ -72,27 +72,52 @@ pub async fn create(engine: &Engine, args: &Value) -> R<Value> {
     if profiles.iter().any(|p| p["name"] == target.as_str()) { return err(format!("Ya tienes el perfil «{target}». Úsalo directamente.")); }
     let source = PathBuf::from(profile["sample"].as_str().unwrap_or(""));
     if !source.is_file() { return err(format!("No se encuentra el WAV del perfil «{name}».")); }
+    let total = seconds_of(&read_samples(layout, &source).await?);
+    if (MIN_SECONDS..=MAX_SECONDS + 0.5).contains(&total) { return err(format!("El perfil «{name}» ya sirve para Qwen3: su muestra dura {total:.1} segundos.")); }
+    let mut result = from_sample(layout, &source, &target, profile["language"].as_str().unwrap_or("es")).await?;
+    result["original"] = json!(name);
+    Ok(result)
+}
+
+/// Perfil nuevo a partir de cualquier audio.
+pub async fn from_audio(engine: &Engine, args: &Value) -> R<Value> {
+    let layout = &engine.layout;
+    let source = crate::util::existing_file(args["input_path"].as_str())?;
+    let name = args["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).ok_or("Falta el nombre del perfil.")?;
+    let key = |n: &str| crate::voxi_args::plain(n);
+    if tts::list_profiles(layout).iter().any(|p| key(p["name"].as_str().unwrap_or("")) == key(name)) { return crate::voxi_files::taken_message(name); }
+    let mut result = from_sample(layout, &source, name, args["language"].as_str().unwrap_or("es")).await?;
+    result["original"] = json!(source.file_name().unwrap_or_default().to_string_lossy());
+    Ok(result)
+}
+
+fn seconds_of(samples: &[i16]) -> f64 { samples.len() as f64 / RATE as f64 }
+
+/// Motor de transcripción instalado, o por qué no se puede crear el perfil.
+pub fn whisper(layout: &Layout) -> R<&'static str> {
     let state = stt::status(layout);
-    let whisper = if state["whispercpp"]["ready"] == true { "whispercpp" } else if state["faster_whisper"]["ready"] == true { "fasterwhisper" } else { return err("Para convertir un perfil hace falta la transcripción, y no está instalada; se instala en Configuración → Componentes opcionales."); };
-    let samples = read_samples(layout, &source).await?;
-    let total = samples.len() as f64 / RATE as f64;
-    if total <= MAX_SECONDS + 0.5 && total >= MIN_SECONDS { return err(format!("El perfil «{name}» ya sirve para Qwen3: su muestra dura {total:.1} segundos.")); }
-    if total < MIN_SECONDS { return err(format!("La muestra de «{name}» dura {total:.1} segundos y Qwen3 necesita al menos 3.")); }
+    if state["whispercpp"]["ready"] == true { Ok("whispercpp") } else if state["faster_whisper"]["ready"] == true { Ok("fasterwhisper") } else { err("Para preparar un perfil hace falta la transcripción, y no está instalada; se instala en Configuración → Componentes opcionales.") }
+}
+
+async fn from_sample(layout: &Layout, source: &Path, target: &str, language: &str) -> R<Value> {
+    let whisper = whisper(layout)?;
+    let samples = read_samples(layout, source).await?;
+    let total = seconds_of(&samples);
+    if total < MIN_SECONDS { return err(format!("El audio dura {total:.1} segundos y para clonar una voz hacen falta al menos 3.")); }
     let (start, end) = best_part(&samples);
     // Queda en la carpeta de audios generados, como cualquier otra exportación.
-    let cut = output_file(&layout.outputs, &crate::util::safe_name(&target, "voz"), ".wav");
-    ffmpeg_run(layout, vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(), "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{:.3}", end - start), "-i".into(), path_str(&source), "-ac".into(), "1".into(), "-ar".into(), "24000".into(), "-c:a".into(), "pcm_s16le".into(), path_str(&cut)], 120, "recortar la muestra").await?;
-    let language = profile["language"].as_str().unwrap_or("es");
+    let cut = output_file(&layout.outputs, &crate::util::safe_name(target, "voz"), ".wav");
+    ffmpeg_run(layout, vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(), "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{:.3}", end - start), "-i".into(), path_str(source), "-ac".into(), "1".into(), "-ar".into(), "24000".into(), "-c:a".into(), "pcm_s16le".into(), path_str(&cut)], 120, "recortar la muestra").await?;
     let text = stt::transcribe(layout, &json!({ "input_path": path_str(&cut), "engine": whisper, "language": language })).await?["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() { return err("No se ha entendido ninguna palabra en la muestra; el perfil no se ha creado."); }
     let saved = tts::save_profile(layout, &json!({ "name": target, "sample_path": path_str(&cut), "reference_text": text, "language": language })).await?;
     if let Some(warning) = saved["warning"].as_str() { return err(format!("El perfil «{target}» se ha guardado, pero no sirve para Qwen3: {warning}")); }
-    Ok(json!({ "name": target, "original": name, "path": path_str(&cut), "start": (start * 100.0).round() / 100.0, "seconds": (audio::duration(layout, &cut).await * 100.0).round() / 100.0, "reference_text": text }))
+    Ok(json!({ "name": target, "path": path_str(&cut), "start": (start * 100.0).round() / 100.0, "total": (total * 100.0).round() / 100.0, "seconds": (audio::duration(layout, &cut).await * 100.0).round() / 100.0, "reference_text": text }))
 }
 
 /// El resultado contado a la persona, con la transcripción para que la repase.
 pub fn report(result: &Value) -> String {
-    format!("Listo: he creado el perfil «{}» para Qwen3 con {:.1} segundos de «{}». Repasa que la transcripción sea exacta, porque influye en la voz: «{}». Si hay que corregirla, hazlo en Clonador de voz.",
+    format!("Listo: he creado el perfil «{}» para Qwen3 con {:.1} segundos de «{}». Repasa que la transcripción sea exacta, porque influye en la voz: «{}» Si hay que corregirla, hazlo en Clonador de voz.",
         result["name"].as_str().unwrap_or(""), result["seconds"].as_f64().unwrap_or(0.0), result["original"].as_str().unwrap_or(""), result["reference_text"].as_str().unwrap_or(""))
 }
 

@@ -86,6 +86,8 @@
     saveServers: text => call('voxi:saveServers', text),
     importClaudeServers: text => call('voxi:importClaudeServers', text),
     speak: text => call('voxi:speak', text),
+    attach: paths => call('voxi:attach', paths),
+    onDrop: callback => { for (const type of ['enter', 'leave', 'drop']) listen(`tauri://drag-${type}`, event => callback(type, event.payload?.paths || [])); },
     processes: () => call('voxi:processes'),
     processSave: data => call('voxi:processSave', data),
     processDelete: id => call('voxi:processDelete', id),

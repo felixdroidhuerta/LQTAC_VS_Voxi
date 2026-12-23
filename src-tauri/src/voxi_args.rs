@@ -5,6 +5,7 @@ use crate::engine::Engine;
 use crate::inventory;
 use crate::tts::{self, MATXA, MELO_LANGUAGES, QWEN_LANGUAGES, QWEN_SPEAKERS};
 use crate::util::{err, R};
+use crate::voxi_files::{self, Files};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -31,24 +32,27 @@ fn number(v: &Value) -> Option<f64> {
     }
 }
 
-/// Ruta real de un audio: la que da el modelo si existe, un archivo de salida con ese nombre o el audio activo.
-fn audio_path(engine: &Engine, value: &Value, active: Option<&str>, said: &str) -> R<String> {
+/// Ruta real de un audio: la que da el modelo si existe, un archivo de salida con ese nombre, el adjunto o el audio activo.
+fn audio_path(engine: &Engine, value: &Value, files: &Files, said: &str) -> R<String> {
     let given = value.as_str().map(str::trim).unwrap_or("");
-    if !given.is_empty() {
+    let active = files.active(said).filter(|a| Path::new(a).is_file());
+    // Con varios adjuntos, el que nombra la persona manda sobre el que ha puesto el modelo.
+    if files.attached.len() > 1 { if let Some(a) = active.filter(|a| files.attached.iter().any(|f| f == a)) { return Ok(a.to_string()); } }
+    if let Some(name) = Path::new(given).file_name().filter(|_| !given.is_empty()) {
+        let name = name.to_string_lossy().to_string();
+        let named = name.contains('.') && mentions(said, &plain(&name));
+        // Acaba de adjuntar un audio: es ese, salvo que nombre otro.
+        if let (true, false, [only]) = (files.fresh, named, &files.attached[..]) { if active == Some(only) { return Ok(only.clone()); } }
         if Path::new(given).is_file() { return Ok(given.to_string()); }
-        if let Some(name) = Path::new(given).file_name() {
-            let outputs = &engine.layout.outputs;
-            let mut places: Vec<PathBuf> = vec![outputs.join(name), outputs.join("mcp").join(name)];
-            if let Some(dir) = active.and_then(|a| Path::new(a).parent()) { places.push(dir.join(name)); }
-            if let Some(found) = places.into_iter().find(|p| p.is_file()) { return Ok(found.to_string_lossy().to_string()); }
-            // La persona nombró ese archivo: no se cambia por otro.
-            if name.to_string_lossy().contains('.') && mentions(said, &plain(&name.to_string_lossy())) { return err(format!("No encuentro el archivo {}. Ábrelo en el Editor de audio y te ayudo con él.", name.to_string_lossy())); }
-        }
+        if let Some(found) = files.attached.iter().find(|p| voxi_files::file_name(p) == name) { return Ok(found.clone()); }
+        let outputs = &engine.layout.outputs;
+        let mut places: Vec<PathBuf> = vec![outputs.join(&name), outputs.join("mcp").join(&name)];
+        if let Some(dir) = active.and_then(|a| Path::new(a).parent()) { places.push(dir.join(&name)); }
+        if let Some(found) = places.into_iter().find(|p| p.is_file()) { return Ok(found.to_string_lossy().to_string()); }
+        // La persona nombró ese archivo: no se cambia por otro.
+        if named { return err(format!("No encuentro el archivo {name}. Adjúntalo con 📎 o ábrelo en el Editor de audio y te ayudo con él.")); }
     }
-    match active.filter(|a| Path::new(a).is_file()) {
-        Some(a) => Ok(a.to_string()),
-        None => err("No hay ningún audio abierto. Genera uno o ábrelo en el Editor de audio con «Abrir audio» y te ayudo."),
-    }
+    match active { Some(a) => Ok(a.to_string()), None => err(files.missing()) }
 }
 
 /// Voz de Edge a partir de un nombre suelto («Elvira», «alvaro»). Prefiere España, luego español y luego el resto.
@@ -100,7 +104,7 @@ pub async fn voice(engine: &Engine, a: &mut Value, said: &str) -> R<()> {
     if a["engine"] == "clone" || a["engine"] == "openvoice" {
         let name = match chosen {
             Some(n) => n,
-            None if profiles.is_empty() => return err("No hay ningún perfil de voz clonada. Se crea en Clonador de voz con un WAV de 3 a 12 segundos y su transcripción."),
+            None if profiles.is_empty() => return err("No hay ningún perfil de voz clonada. Adjúntame un audio con 📎 y dime «crea un perfil», o hazlo en Clonador de voz."),
             None if profiles.len() == 1 && a["profile"].as_str().unwrap_or("").is_empty() => profiles[0].clone(),
             None => return err(format!("Ese perfil no lo encuentro. ¿Cuál quieres usar? Tienes: {}.", profiles.join(", "))),
         };
@@ -283,7 +287,7 @@ fn without_text(raw: &str, text: &str) -> (String, String) {
 }
 
 /// Argumentos corregidos y completos, o el motivo por el que no se puede hacer. `said` es la frase de la persona.
-pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, active: Option<&str>) -> R<Value> {
+pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, files: &Files) -> R<Value> {
     let raw = said;
     let said = plain(raw);
     match name {
@@ -323,9 +327,17 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, acti
                 None => return err(format!("¿Qué perfil convierto? Con muestra larga tienes: {}.", long.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", "))),
             } });
         }
-        "voice_analyze_audio" => a["path"] = json!(audio_path(engine, &a["path"], active, &said)?),
+        "voice_profile_from_audio" => {
+            crate::qwen_profile::whisper(&engine.layout)?;
+            let path = audio_path(engine, &a["input_path"], files, &said)?;
+            let taken: Vec<String> = tts::list_profiles(&engine.layout).iter().filter_map(|p| p["name"].as_str().map(str::to_string)).collect();
+            let spoken = voxi_files::profile_name(raw).or_else(|| a["name"].as_str().filter(|n| mentions(&said, &plain(n)) && !["perfil", "voz", "audio"].contains(&plain(n).as_str())).map(str::to_string)).filter(|_| !voxi_files::about_all(&said));
+            let name = match spoken { Some(n) if taken.iter().any(|t| plain(t) == plain(&n)) => return voxi_files::taken_message(&n), Some(n) => n, None => voxi_files::name_from_file(&path, &taken) };
+            a = json!({ "input_path": path, "name": name, "language": voxi_files::language(&said) });
+        }
+        "voice_analyze_audio" => a["path"] = json!(audio_path(engine, &a["path"], files, &said)?),
         "voice_transcribe" => {
-            a["input_path"] = json!(audio_path(engine, &a["input_path"], active, &said)?);
+            a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let state = crate::stt::status(&engine.layout);
             let (cpp, faster) = (state["whispercpp"]["ready"] == true, state["faster_whisper"]["ready"] == true);
             if !cpp && !faster { return err("La transcripción no está instalada en este equipo; se instala en Configuración → Componentes opcionales."); }
@@ -338,12 +350,12 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, acti
             if a["translate"] == true && !["traduc", "traduz", "ingles"].iter().any(|w| said.contains(w)) { a["translate"] = json!(false); }
         }
         "voice_convert_audio" => {
-            a["input_path"] = json!(audio_path(engine, &a["input_path"], active, &said)?);
+            a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             // Lo que ha dicho la persona manda sobre lo que ha puesto el modelo.
             match format("", raw).or_else(|| format(a["profile"].as_str().unwrap_or(""), "")) { Some(f) => a["profile"] = json!(f), None => return err(format!("¿A qué formato lo quieres? Puedo usar: {}.", crate::audio::PROFILES.join(", "))) }
         }
         "voice_split_audio" => {
-            a["input_path"] = json!(audio_path(engine, &a["input_path"], active, &said)?);
+            a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let points: Vec<f64> = match &a["split_points"] { Value::Array(l) => l.iter().filter_map(number).collect(), v => number(v).into_iter().collect() };
             let duration = crate::audio::duration(&engine.layout, Path::new(a["input_path"].as_str().unwrap())).await;
             let points = if ["mitad", "dos partes iguales"].iter().any(|w| mentions(&said, w)) { vec![(duration * 50.0).round() / 100.0] } else { points };
@@ -353,7 +365,7 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, acti
             a.as_object_mut().unwrap().remove("duration");
         }
         "voice_render_audio" => {
-            a["input_path"] = json!(audio_path(engine, &a["input_path"], active, &said)?);
+            a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let duration = crate::audio::duration(&engine.layout, Path::new(a["input_path"].as_str().unwrap())).await;
             let hints = format!("{said} {}", plain(&engine.voxi.memory.instructions()));
             let given = if said.chars().any(|c| c.is_ascii_digit()) && has(&said, &REMOVE) { cuts(&a["cuts"]) } else { None };
@@ -375,9 +387,14 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, acti
         "voice_merge_audio" => {
             let given = a["input_paths"].as_array().cloned().unwrap_or_default();
             // Aquí no se sustituye nada por el audio activo: se mezclaría un archivo consigo mismo.
+            let none = Files::default();
             let mut paths: Vec<String> = Vec::new();
-            for v in &given { let p = audio_path(engine, v, None, &said).or_else(|_| if ["activo", "este", "actual"].iter().any(|w| plain(v.as_str().unwrap_or("")).contains(w)) { audio_path(engine, &Value::Null, active, &said) } else { err("") }); if let Ok(p) = p { paths.push(p); } }
-            if paths.len() < 2 || paths.len() != given.len() { return err("Para unir necesito al menos dos audios y no sé cuáles son. Elígelos en Editor de audio → Fusión."); }
+            for v in &given { let p = audio_path(engine, v, &Files { attached: files.attached.clone(), ..Default::default() }, "").or_else(|_| audio_path(engine, v, &none, &said)).or_else(|_| if ["activo", "este", "actual"].iter().any(|w| plain(v.as_str().unwrap_or("")).contains(w)) { audio_path(engine, &Value::Null, files, &said) } else { err("") }); if let Ok(p) = p { paths.push(p); } }
+            let repeated = paths.len() == 2 && paths[0] == paths[1];
+            if files.attached.len() > 1 && (voxi_files::about_all(&said) || paths.len() < 2 || paths.len() != given.len() || repeated) { paths = files.attached.clone(); }
+            else if let ([one], Some(open)) = (&files.attached[..], &files.open) { if paths.len() < 2 || repeated { paths = vec![one.clone(), open.clone()]; } }
+            else if paths.len() < 2 || paths.len() != given.len() { return err("Para unir necesito al menos dos audios y no sé cuáles son. Adjúntalos con 📎 o elígelos en Editor de audio → Fusión."); }
+            if paths.len() < 2 { return err("Para unir necesito al menos dos audios. Adjunta el otro con 📎."); }
             a["input_paths"] = json!(paths);
         }
         "voice_project_read" => {

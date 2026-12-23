@@ -4,6 +4,7 @@ pub mod audio;
 pub mod components;
 pub mod edge_token;
 pub mod engine;
+pub mod inventory;
 pub mod mcp_client;
 pub mod mcp_clients;
 pub mod mcp_server;
@@ -14,6 +15,8 @@ pub mod tools;
 pub mod tts;
 pub mod util;
 pub mod voxi;
+pub mod voxi_args;
+pub mod voxi_memory;
 pub mod webview2;
 
 use engine::Engine;

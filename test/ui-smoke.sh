@@ -6,11 +6,12 @@ SHOTS=${1:-/tmp/vsvoxi-shots}
 mkdir -p "$SHOTS"; rm -f "$SHOTS"/*.png
 DATA=$(mktemp -d)
 ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=330:duration=4" -af "volume=6,apulsator=hz=1.5" -ar 22050 "$DATA/voz_de_prueba.wav"
+ffmpeg -hide_banner -loglevel error -f lavfi -i "aevalsrc=0.8*sin(440*t)|0.2*sin(880*t)*gt(t\,1):s=22050:d=3" "$DATA/dos_canales.wav"
 python3 "$ROOT/test/fake_llama_server.py" 18765 & FAKE=$!
 trap 'kill $FAKE 2>/dev/null' EXIT
 (cd "$ROOT/src-tauri" && cargo build -q)
 VSVOXI_SMOKE="$ROOT/test/ui-smoke.js" VSVOXI_TONE="$DATA/voz_de_prueba.wav" VSVOXI_SHOTS="$SHOTS" VOXI_LLAMA_URL=http://127.0.0.1:18765 \
   LQTAC_VOICE_DATA_ROOT="$DATA/data" VSVOXI_ROOT="$DATA" \
-  timeout 110 xvfb-run -a -s "-screen 0 1600x1000x24" "$ROOT/src-tauri/target/debug/vs-voxi" || true
+  timeout 150 xvfb-run -a -s "-screen 0 1600x1000x24" "$ROOT/src-tauri/target/debug/vs-voxi" || true
 ls "$SHOTS"
 test -f "$SHOTS/OK.png"

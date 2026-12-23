@@ -13,7 +13,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 
 | Carpeta | Contenido |
 |---|---|
-| `src-tauri/` | Núcleo Rust: `tts.rs`, `audio.rs` (FFmpeg), `stt.rs`, `projects.rs`, `components.rs`, `voxi.rs`, `mcp_server.rs` (`VS Voxi.exe --mcp`), `mcp_clients.rs` (Claude Code, Claude Desktop y Codex), `webview2.rs` y `lib.rs` (modos sin ventana `--mcp-register=`, `--mcp-unregister=` y `--components-cli=`). |
+| `src-tauri/` | Núcleo Rust: `tts.rs`, `audio.rs` (FFmpeg), `stt.rs`, `projects.rs`, `components.rs`, `voxi.rs` con `inventory.rs` (lo instalado), `voxi_args.rs` (revisa lo que pide el modelo) y `voxi_memory.rs` (lo que aprende), `mcp_server.rs` (`VS Voxi.exe --mcp`), `mcp_clients.rs` (Claude Code, Claude Desktop y Codex), `webview2.rs` y `lib.rs` (modos sin ventana `--mcp-register=`, `--mcp-unregister=` y `--components-cli=`). |
 | `src/` | Interfaz (HTML/JS sin compilar). `tauri-bridge.js` ofrece las APIs antiguas de Electron. `voxi.js` contiene el asistente, los sprites con su coreografía y el botón. `splash.html` es la pantalla de carga. |
 | `installer/` | Instalador propio al estilo de LQTAC_Writers, en Tauri, con Voxi como guía. `src-tauri/src/setup.rs` y `ui/`. Lleva el programa dentro (`payload/vsvoxi.zip`) y se copia como `desinstalar.exe`. Antes de abrir ninguna ventana obliga a tener WebView2. |
 | `engine-src/qwen/` | Script de Qwen3-TTS solo con OpenVINO GenAI (voces predefinidas CustomVoice y clonación Base) y sus `requirements`. |
@@ -35,6 +35,8 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 - «VS Voxi» se lee «Uve Ese Voxi» con voces en español (`tts::speakable`): solo cambia el texto que recibe el motor.
 - Los efectos están dos veces, en `audio.rs` (al guardar) y en `rebuildLiveFx` de `src/app.js` (al escuchar): cámbialos a la vez.
 
+- En la interfaz no se puede usar `window.confirm`: en Tauri devuelve una promesa y siempre parece aceptado. Usa `openProjectModal`.
+
 ## Pendiente
 1. Que el usuario pruebe en Windows el instalador, los componentes (Qwen y Voxi), una voz Qwen y una clonación ("OpenVINO · CPU"), y la conversación con Voxi usando el modelo real. Voxi solo se ha probado con un servidor simulado.
 2. Publicar `components-v2.0.1` con los cuatro componentes, siguiendo `docs/PUBLICAR_COMPONENTES.md`. Qwen y Voxi se copian de `components-v2.0.0` (`REUTILIZAR` en `components.yml`). Más adelante, valorar pasar MeloTTS/OpenVoice a OpenVINO.
@@ -43,7 +45,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 
 ## Comprobar
 ```bash
-cd src-tauri && cargo test            # 23 + 1 + 3 + 1 + 1 pruebas (necesita ffmpeg)
+cd src-tauri && cargo test            # 29 + 1 + 3 + 1 + 1 pruebas (necesita ffmpeg)
 test/ui-smoke.sh /tmp/shots           # interfaz real (Linux, xvfb)
 cd installer/src-tauri && cargo test  # necesita payload/ (ver build/build-installer.ps1)
 installer/test/smoke.sh /tmp/inst     # recorrido del instalador (Linux)

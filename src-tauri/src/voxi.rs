@@ -7,6 +7,7 @@
 use crate::engine::Engine;
 use crate::mcp_client::McpClient;
 use crate::util::{err, R};
+use crate::voxi_memory::Memory;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,20 +21,23 @@ pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 const MAX_ROUNDS: usize = 6;
 const RESULT_LIMIT: usize = 1800;
 const HIDDEN: [&str; 3] = ["voice_project_delete", "voice_save_clone_profile", "voice_project_save"];
-const TRIMMED: [&str; 12] = ["cinema_project", "scene_id", "track_name", "position_seconds", "target_duration", "output_directory", "model", "temperature", "length_scale", "speed", "accent", "executable"];
+const TRIMMED: [&str; 14] = ["cinema_project", "scene_id", "track_name", "position_seconds", "target_duration", "output_directory", "model", "temperature", "length_scale", "speed", "accent", "executable", "duration", "fx"];
 
 pub const SYSTEM_PROMPT: &str = "Eres Voxi, el asistente de VS Voxi (Voice Studio by LQTAC): un pajarito robot con cascos, amable y breve.
 Hablas en español salvo que te escriban en otro idioma. Respondes en una a tres frases cortas, sin listas largas.
 Ayudas con todo lo de VS Voxi: generar voces (Edge, Azure, Qwen, MeloTTS, Matxa), clonar voces con perfiles, transcribir (STT), editar, convertir, fusionar y dividir audio, y los proyectos .tacvs.
 Reglas:
-- Usa las herramientas para datos reales. No inventes voces, rutas de archivo ni resultados.
-- Antes de elegir una voz que no conoces, consulta voice_catalog (con locale, p. ej. \"es-ES\").
+- ESTE EQUIPO, al final, dice qué motores, modelos y perfiles hay de verdad. Responde con esos datos cuando pregunten qué hay, qué falta o qué se puede usar.
+- Si te piden hacer algo (generar, decir, transcribir, convertir, cortar, unir…), llama a la herramienta. No digas que lo haces sin llamarla, ni inventes resultados.
+- Nunca menciones nombres internos de funciones ni de parámetros: habla con palabras normales.
+- Pon solo los parámetros que te pidan. En text, exactamente lo que quieren que se diga.
 - Si no te dicen motor ni voz, usa engine \"edge\" y voice \"es-ES-ElviraNeural\".
 - Un perfil de clonación es una voz que el usuario ha guardado con un nombre. Los motores de clonación son \"qwen\" y \"openvoice\": no son perfiles, nunca los des como tales.
-- Los perfiles que existen son solo los de PERFILES, al final de estas reglas. Si preguntan por ellos, responde con esos nombres. Si no hay ninguno, dilo y explica que se crean en Clonador de voz con un WAV de 3 a 12 segundos y su transcripción.
+- Los perfiles que existen son solo los de PERFILES. Si preguntan por ellos, responde con esos nombres. Si no hay ninguno, dilo y explica que se crean en Clonador de voz con un WAV de 3 a 12 segundos y su transcripción.
 - Para hablar con una voz clonada usa engine \"clone\" y pon en profile el nombre exacto del perfil.
 - \"Este audio\" o \"el audio activo\" es la ruta que aparece en CONTEXTO.
 - Las herramientas que crean archivos piden permiso al usuario: llámalas directamente, la app se lo pregunta.
+- No puedes borrar ni guardar proyectos (se hace en Proyectos) ni crear perfiles de voz (en Clonador de voz): dilo.
 - Si te piden algo ajeno a VS Voxi, dilo con amabilidad en una frase.
 - Para lo que hace el usuario a mano (botones, menús), explícalo sin herramientas: Generación de voz, Clonador de voz, STT / Transcripción, Proyectos, Editor de audio (FX, Fusión, Conversión, IDTAG) y Configuración (Componentes, MCP).";
 
@@ -60,6 +64,10 @@ pub struct Voxi {
     busy: AtomicBool,
     external: tokio::sync::Mutex<HashMap<String, Arc<McpClient>>>,
     toolset: tokio::sync::Mutex<Option<Arc<Toolset>>>,
+    pub memory: Memory,
+    /// Lo último que ha dicho la persona y el audio que tenía abierto.
+    turn: Mutex<(String, Option<String>)>,
+    edge_names: tokio::sync::Mutex<Vec<String>>,
 }
 
 fn clip(text: &str, size: usize) -> String { if text.chars().count() > size { text.chars().take(size).collect::<String>() + "…" } else { text.to_string() } }
@@ -67,7 +75,17 @@ fn base_name(p: &Value) -> String { Path::new(p.as_str().unwrap_or("?")).file_na
 
 impl Voxi {
     pub fn new(layout: &crate::paths::Layout) -> Voxi {
-        Voxi { root: layout.voxi_root.clone(), data: layout.voxi_data.clone(), server: Mutex::new(Server { state: "stopped".into(), ..Default::default() }), starting: tokio::sync::Mutex::new(()), messages: Mutex::new(Vec::new()), paused: Mutex::new(None), allow: Mutex::new(HashSet::new()), busy: AtomicBool::new(false), external: tokio::sync::Mutex::new(HashMap::new()), toolset: tokio::sync::Mutex::new(None) }
+        Voxi { root: layout.voxi_root.clone(), data: layout.voxi_data.clone(), server: Mutex::new(Server { state: "stopped".into(), ..Default::default() }), starting: tokio::sync::Mutex::new(()), messages: Mutex::new(Vec::new()), paused: Mutex::new(None), allow: Mutex::new(HashSet::new()), busy: AtomicBool::new(false), external: tokio::sync::Mutex::new(HashMap::new()), toolset: tokio::sync::Mutex::new(None), memory: Memory::new(&layout.voxi_data), turn: Mutex::new(Default::default()), edge_names: tokio::sync::Mutex::new(Vec::new()) }
+    }
+
+    /// Nombres de las voces de Edge, consultados una vez por sesión. Sin conexión quedan las españolas y mexicanas habituales.
+    pub async fn edge_voices(&self, http: &reqwest::Client) -> Vec<String> {
+        let mut known = self.edge_names.lock().await;
+        if known.is_empty() {
+            if let Ok(Ok(list)) = tokio::time::timeout(Duration::from_secs(6), crate::tts::edge_voices(http)).await { *known = list.iter().filter_map(|v| v["short_name"].as_str().map(str::to_string)).collect(); }
+        }
+        if known.is_empty() { return ["es-ES-ElviraNeural", "es-ES-AlvaroNeural", "es-ES-XimenaNeural", "es-MX-DaliaNeural", "es-MX-JorgeNeural"].map(String::from).to_vec(); }
+        known.clone()
     }
 
     fn remote_url() -> Option<String> { std::env::var("VOXI_LLAMA_URL").ok().filter(|u| !u.is_empty()).map(|u| u.trim_end_matches('/').to_string()) }
@@ -184,11 +202,17 @@ impl Voxi {
         copy
     }
 
+    /// El esquema completo del lote repite dos veces todos los ajustes; a un modelo pequeño le basta con esto.
+    fn scenes_schema() -> Value {
+        let text = json!({ "type": "string" });
+        json!({ "type": "object", "properties": { "scenes": { "type": "array", "items": { "type": "object", "properties": { "text": text, "voice": text }, "required": ["text"] } }, "engine": text, "voice": text, "profile": text }, "required": ["scenes"] })
+    }
+
     async fn tools(&self) -> Arc<Toolset> {
         if let Some(t) = self.toolset.lock().await.clone() { return t; }
         let mut list: Vec<ToolInfo> = crate::tools::definitions().into_iter().filter(|t| !HIDDEN.contains(&t["name"].as_str().unwrap_or(""))).map(|t| ToolInfo {
             name: t["name"].as_str().unwrap().into(), title: t["title"].as_str().unwrap_or("").into(), description: t["description"].as_str().unwrap_or("").into(),
-            parameters: Self::compact(&t["inputSchema"], true), read_only: t["annotations"]["readOnlyHint"] == true, destructive: t["annotations"]["destructiveHint"] == true, external: None,
+            parameters: if t["name"] == "voice_generate_batch" { Self::scenes_schema() } else { Self::compact(&t["inputSchema"], true) }, read_only: t["annotations"]["readOnlyHint"] == true, destructive: t["annotations"]["destructiveHint"] == true, external: None,
         }).collect();
         let mut errors = Vec::new();
         let name_ok = regex::Regex::new(r"^[A-Za-z0-9_.-]{1,48}$").unwrap();
@@ -217,7 +241,7 @@ impl Voxi {
     }
 
     fn describe(tool: &ToolInfo, a: &Value) -> String {
-        let voice = if a["engine"] == "clone" { format!("voz clonada «{}»", a["profile"].as_str().unwrap_or("?")) } else { format!("{}{}", a["engine"].as_str().unwrap_or("edge"), a["voice"].as_str().map(|v| format!(" · {v}")).unwrap_or_default()) };
+        let voice = if a["engine"] == "clone" { format!("voz clonada «{}» ({})", a["profile"].as_str().unwrap_or("?"), if a["clone_engine"] == "openvoice" { "OpenVoice V2" } else { "Qwen" }) } else { format!("{}{}", crate::inventory::engine_name(a["engine"].as_str().unwrap_or("edge")), a["voice"].as_str().map(|v| format!(" · {v}")).unwrap_or_default()) };
         match tool.name.as_str() {
             "voice_generate_audition" => format!("Generar una prueba de voz con {voice}: «{}»", clip(a["text"].as_str().unwrap_or(""), 120)),
             "voice_generate_narration" => format!("Generar una narración con {voice}{}: «{}»", a["output_profile"].as_str().map(|p| format!(" en {p}")).unwrap_or_default(), clip(a["text"].as_str().unwrap_or(""), 160)),
@@ -226,7 +250,7 @@ impl Voxi {
             "voice_convert_audio" => format!("Convertir {} a {}", base_name(&a["input_path"]), a["profile"].as_str().unwrap_or("?")),
             "voice_merge_audio" => format!("{} {}", if a["mode"] == "mix" { "Mezclar" } else if a["mode"] == "stereo" { "Poner en dos canales" } else { "Unir uno tras otro" }, a["input_paths"].as_array().map(|l| l.iter().map(base_name).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
             "voice_split_audio" => format!("Dividir {} en {} s", base_name(&a["input_path"]), a["split_points"].as_array().map(|l| l.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" s, ")).unwrap_or_default()),
-            "voice_render_audio" => format!("Editar {}{}{}", base_name(&a["input_path"]), a["effect"].as_str().filter(|e| *e != "none").map(|e| format!(" con efecto {e}")).unwrap_or_default(), a["cuts"].as_array().filter(|c| !c.is_empty()).map(|c| format!(", {} recorte(s)", c.len())).unwrap_or_default()),
+            "voice_render_audio" => format!("Editar {}{}{}{}", base_name(&a["input_path"]), a["effect"].as_str().filter(|e| *e != "none").map(|e| format!(" con efecto {e}")).unwrap_or_default(), a["cuts"].as_array().filter(|c| !c.is_empty()).map(|c| format!(", quitar {}", c.iter().map(|x| format!("de {} a {} s", x[0], x[1])).collect::<Vec<_>>().join(" y "))).unwrap_or_default(), a["volume"].as_f64().filter(|v| *v != 0.0).map(|v| format!(", volumen {v:+} %")).unwrap_or_default()),
             _ => format!("{}: {}", tool.title, clip(&a.as_object().map(|o| o.iter().map(|(k, v)| format!("{k}={}", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect::<Vec<_>>().join(", ")).unwrap_or_default(), 220)),
         }
     }
@@ -236,6 +260,7 @@ impl Voxi {
             let engines: Vec<Value> = result["engines"].as_array().cloned().unwrap_or_default().iter().map(|e| json!({ "id": e["id"], "available": e["available"], "voices": e["voices"].as_array().map(|v| v.iter().take(24).map(|x| x["short_name"].as_str().map(|s| json!(format!("{s} ({})", x["gender"].as_str().unwrap_or("")))).unwrap_or(x.clone())).collect::<Vec<_>>()), "total_voices": e["voices"].as_array().map(Vec::len), "profiles": e["profiles"] })).collect();
             return json!({ "engines": engines, "output_profiles": result["output_profiles"] }).to_string();
         }
+        if name == "voice_studio_status" { return crate::inventory::describe(&result["installed"]); }
         if name == "voice_analyze_audio" { return json!({ "path": result["path"], "duration": result["duration"] }).to_string(); }
         let text = result.as_str().map(str::to_string).unwrap_or_else(|| result.to_string());
         if text.chars().count() > RESULT_LIMIT { text.chars().take(RESULT_LIMIT).collect::<String>() + "… (recortado)" } else { text }
@@ -258,12 +283,23 @@ impl Voxi {
                 if let Ok(data) = serde_json::from_str::<Value>(&cap[1]) { raw.push((uuid::Uuid::new_v4().to_string(), data["name"].as_str().unwrap_or("").to_string(), data["arguments"].clone())); }
             }
             if !raw.is_empty() { content = tagged.replace_all(&content, "").trim().to_string(); }
+            // A veces escribe la llamada como texto, sin las etiquetas.
+            else if let Some(data) = serde_json::from_str::<Value>(content.trim_matches('`').trim_start_matches("json").trim()).ok().filter(|d| d["name"].is_string() && d["arguments"].is_object()) {
+                raw.push((uuid::Uuid::new_v4().to_string(), data["name"].as_str().unwrap().to_string(), data["arguments"].clone()));
+                content.clear();
+            }
         }
         let calls = raw.into_iter().take(4).map(|(id, name, args)| {
             let args = match args { Value::String(s) => serde_json::from_str::<Value>(if s.is_empty() { "{}" } else { &s }).ok(), other => Some(other) }.filter(Value::is_object);
             Call { id, name, args }
         }).collect();
         (content, calls)
+    }
+
+    /// Quita los identificadores internos que el modelo copia de sus instrucciones: «Edge (engine edge)».
+    fn without_ids(text: &str) -> String {
+        let ids = regex::Regex::new(r"\s*\((?:engine\s+)?(?:edge|azure|qwen|melo|matxa|whispercpp|fasterwhisper|openvoice)\)").unwrap();
+        ids.replace_all(text, "").replace("ESTE EQUIPO", "Este equipo").trim().to_string()
     }
 
     fn trim_history(messages: &mut Vec<Value>) {
@@ -292,20 +328,15 @@ impl Voxi {
         json!({ "id": p.id, "name": call.name, "title": tool.title, "summary": Self::describe(&tool, call.args.as_ref().unwrap_or(&json!({}))), "external": tool.external.map(|e| e.0), "destructive": tool.destructive, "args": call.args })
     }
 
-    /// Los perfiles guardados van siempre en las instrucciones: el modelo pequeño no suele consultarlos por su cuenta
-    /// y, sin el dato, respondía con los motores de clonación.
-    fn profiles_line(layout: &crate::paths::Layout) -> String {
-        let names: Vec<String> = crate::tts::list_profiles(layout).iter().filter_map(|p| p["name"].as_str().map(|n| format!("«{}»", clip(n, 60)))).collect();
-        if names.is_empty() { return "PERFILES: ninguno guardado todavía.".into(); }
-        let more = if names.len() > 30 { format!(" y {} más (voice_list_clone_profiles)", names.len() - 30) } else { String::new() };
-        format!("PERFILES: {}{more}.", names.iter().take(30).cloned().collect::<Vec<_>>().join(", "))
-    }
-
-    async fn complete(&self, engine: &Arc<Engine>, toolset: &Toolset) -> R<Value> {
-        let mut messages = vec![json!({ "role": "system", "content": format!("{SYSTEM_PROMPT}\n\n{}", Self::profiles_line(&engine.layout)) })];
+    /// Lo instalado y los perfiles van siempre en las instrucciones: el modelo pequeño no suele consultarlos por su
+    /// cuenta y respondía de memoria. Lo aprendido va con el último mensaje, para no volver a leer todo al cambiar.
+    async fn complete(&self, engine: &Arc<Engine>, toolset: &Toolset, must_act: bool) -> R<Value> {
+        let mut messages = vec![json!({ "role": "system", "content": format!("{SYSTEM_PROMPT}\n\n{}", crate::inventory::describe(&crate::inventory::collect(engine))) })];
         messages.extend(self.messages.lock().unwrap().iter().cloned());
+        let learned = { let said = self.turn.lock().unwrap().0.clone(); self.memory.instructions() + &self.memory.similar(&said) };
+        if let Some(last) = messages.iter_mut().rev().find(|m| m["role"] == "user") { last["content"] = json!(format!("{}{learned}", last["content"].as_str().unwrap_or(""))); }
         let tools: Vec<Value> = toolset.list.iter().map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.parameters } })).collect();
-        let body = json!({ "messages": messages, "tools": tools, "tool_choice": "auto", "temperature": 0.3, "max_tokens": 700, "cache_prompt": true, "chat_template_kwargs": { "enable_thinking": false } });
+        let body = json!({ "messages": messages, "tools": tools, "tool_choice": if must_act { "required" } else { "auto" }, "temperature": 0.3, "max_tokens": 700, "cache_prompt": true, "chat_template_kwargs": { "enable_thinking": false } });
         let response = engine.http.post(format!("{}/v1/chat/completions", self.base_url())).json(&body).timeout(Duration::from_secs(300)).send().await.map_err(|e| format!("El motor de Voxi no responde: {e}"))?;
         let ok = response.status().is_success();
         let json: Value = response.json().await.unwrap_or(Value::Null);
@@ -326,6 +357,7 @@ impl Voxi {
                 match result {
                     Ok(value) => {
                         let audio = if tool.read_only { None } else { Self::audio_of(&value) };
+                        if !tool.read_only && tool.external.is_none() { self.memory.learn(&self.turn.lock().unwrap().0, &tool.name, args); }
                         emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": true, "audio": audio.map(|p| json!({ "path": p })), "generation": value.get("generation").cloned().unwrap_or(Value::Null) }));
                         Self::summarize(&tool.name, &value)
                     }
@@ -339,6 +371,23 @@ impl Voxi {
     async fn proceed(&self, engine: &Arc<Engine>, toolset: Arc<Toolset>, mut calls: Vec<Call>, mut index: usize, mut rounds: usize, emit: &Emit) -> R<Value> {
         loop {
             while index < calls.len() {
+                if let Some(right) = crate::voxi_args::right_tool(&calls[index].name, &self.turn.lock().unwrap().0) { calls[index].name = right.into(); }
+                if let (Some(tool), Some(args)) = (toolset.get(&calls[index].name), calls[index].args.clone()) {
+                    if tool.external.is_none() {
+                        let (said, active) = self.turn.lock().unwrap().clone();
+                        match crate::voxi_args::prepare(engine, &tool.name, args, &said, active.as_deref()).await {
+                            Ok(ready) => calls[index].args = Some(ready),
+                            // El motivo ya está escrito para la persona: se le dice tal cual, sin otra vuelta del modelo.
+                            Err(reason) => {
+                                let mut m = self.messages.lock().unwrap();
+                                for (i, c) in calls[index..].iter().enumerate() { m.push(json!({ "role": "tool", "tool_call_id": c.id, "content": if i == 0 { format!("No se ha hecho: {reason}") } else { "No se ha hecho.".into() } })); }
+                                m.push(json!({ "role": "assistant", "content": reason }));
+                                Self::trim_history(&mut m);
+                                return Ok(json!({ "reply": reason, "pending": null }));
+                            }
+                        }
+                    }
+                }
                 let call = calls[index].clone();
                 if let (Some(tool), Some(_)) = (toolset.get(&call.name), &call.args) {
                     if !tool.read_only && !self.allow.lock().unwrap().contains(&tool.name) {
@@ -354,11 +403,14 @@ impl Voxi {
             }
             if rounds >= MAX_ROUNDS { return Ok(json!({ "reply": "He llegado al límite de pasos para esta petición. ¿Seguimos con otra?", "pending": null })); }
             emit(json!({ "type": "state", "state": "thinking" }));
-            let message = self.complete(engine, &toolset).await?;
+            let (mut content, mut new_calls) = Self::read_calls(&self.complete(engine, &toolset, false).await?);
+            // El modelo pequeño a veces dice «lo estoy generando» sin hacerlo. Si le han pedido una acción, se le exige.
+            if rounds == 0 && new_calls.is_empty() && !content.contains('?') && { let said = self.turn.lock().unwrap().0.clone(); crate::voxi_args::asks_for_action(&said) || (!said.contains('?') && crate::voxi_args::only_announces(&content)) } {
+                if let Ok(message) = self.complete(engine, &toolset, true).await { let second = Self::read_calls(&message); if !second.1.is_empty() { (content, new_calls) = second; } }
+            }
             rounds += 1;
-            let (content, new_calls) = Self::read_calls(&message);
             if new_calls.is_empty() {
-                let reply = if content.is_empty() { "Listo.".to_string() } else { content };
+                let reply = if content.is_empty() { "Listo.".to_string() } else { Self::without_ids(&content) };
                 let mut m = self.messages.lock().unwrap();
                 m.push(json!({ "role": "assistant", "content": reply }));
                 Self::trim_history(&mut m);
@@ -381,6 +433,15 @@ impl Voxi {
         result
     }
 
+    /// Respuesta sin modelo; queda en la conversación para que la tenga en cuenta después.
+    fn answer_directly(&self, text: &str, reply: &str) -> Value {
+        let mut m = self.messages.lock().unwrap();
+        m.push(json!({ "role": "user", "content": clip(text, 1500) }));
+        m.push(json!({ "role": "assistant", "content": reply }));
+        Self::trim_history(&mut m);
+        json!({ "reply": reply, "pending": null })
+    }
+
     pub async fn send(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> {
         let text = payload["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("Escribe un mensaje para Voxi.")?.to_string();
         if self.paused.lock().unwrap().is_some() { return err("Antes responde a la acción que Voxi te ha propuesto."); }
@@ -390,6 +451,13 @@ impl Voxi {
         if let Some(s) = context["screen"].as_str() { parts.push(format!("pantalla = {s}")); }
         if let Some(p) = context["project"].as_str().filter(|p| !p.is_empty()) { parts.push(format!("proyecto = {p}")); }
         let line = if parts.is_empty() { String::new() } else { format!("\n\nCONTEXTO: {}", parts.join(" · ")) };
+        *self.turn.lock().unwrap() = (text.clone(), context["audioPath"].as_str().map(str::to_string));
+        if let Some(note) = self.memory.note_in(&text) {
+            // Si solo era algo que recordar, no hace falta el modelo.
+            if !note.contains(':') { return Ok(self.answer_directly(&text, "Apuntado. Lo tendré en cuenta a partir de ahora; puedes verlo o borrarlo en «Lo que he aprendido».")); }
+        }
+        // Qué hay instalado se contesta con los datos, sin que el modelo pueda equivocarse.
+        if let Some(reply) = crate::inventory::answer(&crate::inventory::collect(engine), &text) { return Ok(self.answer_directly(&text, &reply)); }
         let emit2 = emit.clone();
         self.guarded(engine, &emit, async move {
             let toolset = self.tools().await;
@@ -413,6 +481,7 @@ impl Voxi {
                 if remember && !tool.destructive { self.allow.lock().unwrap().insert(tool.name.clone()); }
                 self.run_call(engine, &call, &paused.toolset, &emit2).await;
             } else {
+                if let Some(args) = &call.args { self.memory.unlearn(&self.turn.lock().unwrap().0, &tool.name, args); }
                 self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": "El usuario no ha autorizado esta acción. No la repitas salvo que te lo pida." }));
             }
             self.proceed(engine, paused.toolset.clone(), paused.calls.clone(), paused.index + 1, paused.rounds, &emit2).await

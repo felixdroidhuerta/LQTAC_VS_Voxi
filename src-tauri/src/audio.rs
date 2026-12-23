@@ -46,19 +46,27 @@ pub fn path_str(p: &Path) -> String {
 pub async fn analyze(layout: &Layout, msg: &Value) -> R<Value> {
     let source = existing_file(s(msg, "input_path").or_else(|| s(msg, "path")).as_deref())?;
     let rate = 8000u32;
-    let raw = ffmpeg_run(layout, vec!["-t".into(), "900".into(), "-i".into(), path_str(&source), "-ac".into(), "1".into(), "-ar".into(), rate.to_string(), "-f".into(), "s16le".into(), "pipe:1".into()], 120, "leer el audio").await?;
-    let samples: Vec<i16> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let raw = ffmpeg_run(layout, vec!["-t".into(), "900".into(), "-i".into(), path_str(&source), "-ar".into(), rate.to_string(), "-c:a".into(), "pcm_s16le".into(), "-bitexact".into(), "-f".into(), "wav".into(), "pipe:1".into()], 120, "leer el audio").await?;
+    // La cabecera WAV dice cuántos canales tiene; los datos empiezan tras el bloque «data».
+    let count = raw.get(22..24).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).unwrap_or(1).max(1);
+    let start = raw.windows(4).take(512).position(|w| w == b"data").map(|i| i + 8).unwrap_or(raw.len()).min(raw.len());
+    let frames: Vec<i16> = raw[start..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let samples: Vec<i16> = frames.chunks_exact(count).map(|f| (f.iter().map(|v| *v as i32).sum::<i32>() / count as i32) as i16).collect();
     let duration = samples.len() as f64 / rate as f64;
-    let mut peaks = Vec::new();
+    let (mut peaks, mut channels) = (Vec::new(), Vec::new());
     if !samples.is_empty() && msg.get("peaks").and_then(Value::as_bool) != Some(false) {
         let buckets = (samples.len() / 80).clamp(80, 1400);
         let size = samples.len().div_ceil(buckets).max(1);
-        for chunk in samples.chunks(size) {
-            let peak = chunk.iter().map(|v| (*v as i32).abs()).max().unwrap_or(0) as f64 / 32768.0;
-            peaks.push((peak * 10000.0).round() / 10000.0);
+        let peaks_of = |samples: &[i16]| -> Vec<f64> { samples.chunks(size).map(|chunk| (chunk.iter().map(|v| (*v as i32).abs()).max().unwrap_or(0) as f64 / 32768.0 * 10000.0).round() / 10000.0).collect() };
+        peaks = peaks_of(&samples);
+        if count == 2 {
+            let side = |n: usize| peaks_of(&frames.chunks_exact(2).map(|f| f[n]).collect::<Vec<_>>());
+            let (left, right) = (side(0), side(1));
+            // Una voz mono guardada en dos canales iguales se sigue viendo como una sola onda.
+            if left.iter().zip(&right).any(|(l, r)| (l - r).abs() > 0.01) { channels = vec![left, right]; }
         }
     }
-    Ok(json!({ "path": path_str(&source), "duration": (duration * 1000.0).round() / 1000.0, "sample_rate": rate, "peaks": peaks }))
+    Ok(json!({ "path": path_str(&source), "duration": (duration * 1000.0).round() / 1000.0, "sample_rate": rate, "peaks": peaks, "channels": channels }))
 }
 
 pub async fn duration(layout: &Layout, path: &Path) -> f64 {
@@ -425,6 +433,19 @@ pub async fn adjust(layout: &Layout, path: PathBuf, msg: &Value, name: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn dos_canales_distintos_dan_dos_ondas() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::from_root(dir.path(), true);
+        for (file, right, lanes) in [("distintos.wav", "0.1*sin(880*t)", 2), ("iguales.wav", "0.8*sin(440*t)", 0)] {
+            let out = path_str(&dir.path().join(file));
+            ffmpeg_run(&layout, vec!["-f".into(), "lavfi".into(), "-i".into(), format!("aevalsrc=0.8*sin(440*t)|{right}:s=44100:d=2"), out.clone()], 60, "crear").await.unwrap();
+            let r = analyze(&layout, &json!({ "input_path": out })).await.unwrap();
+            assert_eq!(r["channels"].as_array().unwrap().len(), lanes, "{file}");
+            assert!((r["duration"].as_f64().unwrap() - 2.0).abs() < 0.01);
+            if lanes == 2 { assert!(r["channels"][0][40].as_f64().unwrap() > 0.7 && r["channels"][1][40].as_f64().unwrap() < 0.2); }
+        }
+    }
     #[test]
     fn recortes_se_ordenan_y_unen() {
         let cuts = clean_cuts(Some(&json!([[3, 2], [1, 1.5], [1.4, 2.1], [9, 20]])), 10.0);

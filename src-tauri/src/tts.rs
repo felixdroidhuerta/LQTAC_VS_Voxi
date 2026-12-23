@@ -76,12 +76,13 @@ pub fn split_text(text: &str, max: usize) -> Vec<String> {
     chunks
 }
 
-/// «VS Voxi» se lee «Uve Ese Voxi» en español. Solo cambia lo que se envía al motor de voz, no el texto del usuario.
+/// «VS Voxi» se lee «Uve Ese Voxi» y «LQTAC», «L Q TAC», en español. Solo cambia lo que se envía al motor de voz, no el texto del usuario.
 pub fn speakable(text: &str, language: &str) -> String {
     let l = language.to_lowercase();
     // Qwen usa «Auto» y «Spanish»; MeloTTS, «Español»; Edge y Azure, el código de la voz.
     if !(l == "es" || l.starts_with("es-") || l.starts_with("esp") || l == "spanish" || l == "auto") { return text.to_string(); }
-    regex::Regex::new(r"(?i)\bVS[\s\u{a0}_-]*Voxi\b").unwrap().replace_all(text, "Uve Ese Voxi").to_string()
+    let text = regex::Regex::new(r"(?i)\bVS[\s\u{a0}_-]*Voxi\b").unwrap().replace_all(text, "Uve Ese Voxi").to_string();
+    regex::Regex::new(r"(?i)\bLQTAC\b").unwrap().replace_all(&text, "L Q TAC").to_string()
 }
 
 async fn edge_chunk(text: &str, voice: &str, rate: &str, pitch: &str) -> R<Vec<u8>> {
@@ -482,9 +483,8 @@ pub async fn clone_generate(layout: &Layout, msg: &Value) -> R<Value> {
 pub async fn catalog(layout: &Layout, http: &reqwest::Client, msg: &Value) -> Value {
     let requested = s(msg, "engine").unwrap_or_default().to_lowercase();
     let include_voices = msg.get("include_voices").and_then(Value::as_bool).unwrap_or(true);
-    let qwen = layout.venv_python(".venv_qwen").is_some() && layout.engine_script("qwen_local_generate.py").exists();
-    let melo = layout.venv_python(".venv_melo").is_some() && layout.engine_script("melo_local_generate.py").exists();
-    let azure = std::env::var("SPEECH_KEY").or_else(|_| std::env::var("AZURE_SPEECH_KEY")).is_ok();
+    let ready = |id: &str| crate::inventory::engine_ready(layout, id);
+    let (qwen, melo, azure) = (ready("qwen"), ready("melo"), ready("azure"));
     let mut edge = json!({ "id": "edge", "name": "Edge TTS", "available": true, "local": false, "requires_internet": true, "languages": [], "voices": [], "limits": { "max_characters": 100000 } });
     if include_voices && (requested.is_empty() || requested == "edge") {
         match edge_voices(http).await {
@@ -504,7 +504,7 @@ pub async fn catalog(layout: &Layout, http: &reqwest::Client, msg: &Value) -> Va
         json!({ "id": "qwen", "name": "Qwen TTS", "available": qwen, "local": true, "requires_internet": false, "languages": QWEN_LANGUAGES, "voices": QWEN_SPEAKERS, "models": ["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "Qwen/Qwen3-TTS-12Hz-0.6B-Base"], "component": "qwen" }),
         json!({ "id": "melo", "name": "MeloTTS", "available": melo, "local": true, "requires_internet": false, "languages": MELO_LANGUAGES, "voices": ["ES", "EN", "FR", "ZH", "JP", "KR"], "limits": { "model_speed_min": 0.5, "model_speed_max": 2.0 }, "component": "melo" }),
         json!({ "id": "matxa", "name": "Matxa alVoCat CA", "available": true, "local": false, "requires_internet": true, "languages": ["Català"], "accents": MATXA.iter().map(|(a, v)| (a.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(), "voices": ["elia", "emma", "gina", "grau", "lluc", "olga", "pere", "quim"], "limits": { "max_characters": 500 } }),
-        json!({ "id": "clone", "name": "Clonador de voz", "available": qwen || melo, "local": true, "requires_internet": false, "engines": ["qwen", "openvoice"], "profiles": profiles }),
+        json!({ "id": "clone", "name": "Clonador de voz", "available": ready("clone"), "local": true, "requires_internet": false, "engines": ["qwen", "openvoice"], "profiles": profiles }),
     ];
     if !requested.is_empty() { engines.retain(|e| e["id"] == requested.as_str()); }
     let mut output_profiles: Vec<&str> = audio::PROFILES.to_vec();
@@ -559,6 +559,7 @@ mod backend_tests {
     fn vs_voxi_se_lee_uve_ese_voxi() {
         assert_eq!(speakable("Bienvenido a VS Voxi, soy Voxi. vs-voxi", "es-ES-ElviraNeural"), "Bienvenido a Uve Ese Voxi, soy Voxi. Uve Ese Voxi");
         assert_eq!(speakable("VSVoxi", "Español"), "Uve Ese Voxi");
+        assert_eq!(speakable("VS Voxi, de LQTAC Solutions", "Spanish"), "Uve Ese Voxi, de L Q TAC Solutions");
         assert_eq!(speakable("Welcome to VS Voxi", "en-US-AriaNeural"), "Welcome to VS Voxi");
     }
     #[test]

@@ -9,6 +9,21 @@ pub fn err<T>(message: impl Into<String>) -> R<T> {
     Err(message.into())
 }
 
+/// Memoria que queda libre en el equipo, en GB.
+#[cfg(windows)]
+pub fn free_memory_gb() -> Option<f64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut state: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    state.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    (unsafe { GlobalMemoryStatusEx(&mut state) } != 0).then(|| state.ullAvailPhys as f64 / 1024f64.powi(3))
+}
+#[cfg(not(windows))]
+pub fn free_memory_gb() -> Option<f64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: f64 = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.trim().trim_end_matches(" kB").parse().ok()?;
+    Some(kb / 1024f64.powi(2))
+}
+
 pub fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }

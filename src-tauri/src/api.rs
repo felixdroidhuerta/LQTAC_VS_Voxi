@@ -57,11 +57,11 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
         "voice:status" => Ok(tts::status(layout)),
         "voice:ping" => Ok(json!({ "pong": true })),
         "voice:listVoices" => Ok(json!(tts::edge_voices(&engine.http).await?)),
-        "voice:generate" => tts::generate(layout, &engine.http, &payload).await,
+        "voice:generate" => { if payload["engine"] == "qwen" { engine.voxi.make_room(false).await; } tts::generate(layout, &engine.http, &payload).await }
         "voice:generateEdge" => tts::edge_generate(layout, &payload).await,
         "clone:listProfiles" => Ok(json!(tts::list_profiles(layout))),
         "clone:saveProfile" => tts::save_profile(layout, &payload).await,
-        "clone:generate" => tts::clone_generate(layout, &payload).await,
+        "clone:generate" => { if payload["engine"] == "qwen" { engine.voxi.make_room(false).await; } tts::clone_generate(layout, &payload).await }
         "stt:status" => Ok(stt::status(layout)),
         "stt:transcribe" => stt::transcribe(layout, &payload).await,
         "audio:analyze" => audio::analyze(layout, &payload).await,

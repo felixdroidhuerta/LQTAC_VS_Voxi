@@ -66,7 +66,9 @@
 #voxi-launcher:hover { box-shadow: 0 0 30px #a87cff; }
 #voxi-launcher:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
 #voxi-launcher[aria-expanded="true"] { border-color: var(--gold); }
-#voxi-launcher.busy::before { border-style: dashed; border-color: #ffd27a; animation: voxi-spin 1.6s linear infinite; }
+#voxi-launcher.busy::before { border-style: dashed; border-color: #ffd27a; animation: voxi-spin 1.6s steps(10) infinite; }
+/* Mientras trabaja un motor local, dibujar el halo sin parar le quita procesador. */
+body.generating #voxi-launcher::before { animation: none; }
 #voxi-launcher .voxi-badge { position: absolute; top: -2px; right: -2px; display: none; width: 24px; height: 24px; place-items: center; border-radius: 50%; color: #1d1206; background: var(--gold); font-weight: 900; box-shadow: 0 0 12px rgba(242, 180, 65, .8); }
 #voxi-launcher.needs .voxi-badge { display: grid; }
 #voxi-launcher.needs { border-color: var(--gold); }

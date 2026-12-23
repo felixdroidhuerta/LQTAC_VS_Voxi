@@ -12,9 +12,7 @@
       await wait(2500);
       await shot('u1-despedida');
       // smoke.sh deja VS Voxi en marcha sin ventana, como hacen Claude y Codex.
-      if (!document.getElementById('go').disabled) throw new Error('no ha visto que VS Voxi está en marcha');
-      await click('shut'); await until(() => !document.getElementById('go').disabled, 20000);
-      await shot('u1b-cerrado');
+      if (document.getElementById('go').disabled) throw new Error('un VS Voxi sin ventana no debe impedir seguir');
       document.getElementById('data')?.click(); await wait(400);
       await shot('u2-borrar-datos');
       document.getElementById('data')?.click(); await wait(400);

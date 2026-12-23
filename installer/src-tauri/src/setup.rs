@@ -24,6 +24,8 @@ const VERSION: &str = include_str!("../payload/version.txt");
 pub const WEBVIEW2: &[u8] = include_bytes!("../payload/webview2-setup.exe");
 const EXE: &str = "VS Voxi.exe";
 const UNINSTALLER: &str = "desinstalar.exe";
+/// Archivos de la versión anterior que seguían en uso al actualizar.
+const ASIDE: &str = ".anterior";
 const SHORTCUT: &str = "VS Voxi.lnk";
 /// Entrada de «Aplicaciones instaladas», solo para este usuario.
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VS Voxi";
@@ -193,14 +195,9 @@ fn free_disk(dir: &Path) -> Option<u64> {
     dir.ancestors().find(|p| p.exists()).and_then(crate::system::free_disk)
 }
 
-/// Un ejecutable en uso no se puede abrir para escribir: así se sabe si VS Voxi está abierto,
-/// también cuando lo usa Claude o Codex a través del MCP.
+/// Un archivo en uso no se puede abrir para escribir.
 fn in_use(path: &Path) -> bool {
     path.exists() && OpenOptions::new().write(true).open(path).is_err()
-}
-
-fn running(dir: &Path) -> bool {
-    in_use(&dir.join(EXE)) || !open_programs(dir).is_empty()
 }
 
 /// Lo que está en marcha desde la carpeta de VS Voxi, sin contar el desinstalador que nos abrió.
@@ -209,25 +206,71 @@ fn open_programs(dir: &Path) -> Vec<u32> {
     crate::system::processes_in(dir).into_iter().filter(|(_, exe)| !own(exe)).map(|(pid, _)| pid).collect()
 }
 
-/// Cierra VS Voxi, también el servidor MCP que Claude y Codex dejan en segundo plano sin ventana.
-/// Devuelve si sigue en uso.
-fn close_programs(dir: &Path) -> bool {
-    // Solo una carpeta con VS Voxi dentro: nunca se cierran programas de otra carpeta.
-    if dir.join(EXE).is_file() {
-        for _ in 0..3 {
-            open_programs(dir).into_iter().for_each(crate::system::terminate);
-            // Windows tarda un instante en soltar el archivo.
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            if !running(dir) {
-                return false;
-            }
-        }
-    }
-    running(dir)
+/// La ventana de VS Voxi está abierta y puede haber trabajo sin guardar: solo se cierra si la persona lo pide.
+/// El servidor MCP que Claude y Codex dejan en segundo plano no tiene ventana y se cierra sin preguntar.
+fn window_open(dir: &Path) -> bool {
+    open_programs(dir).into_iter().any(crate::system::has_window)
 }
 
-fn busy_error() -> String {
-    "VS Voxi sigue en uso. Sal de Claude y de Codex si lo están usando, también del icono junto al reloj, y vuelve a intentarlo".into()
+/// Cierra VS Voxi y sus motores. Devuelve si queda algo en marcha.
+fn close_programs(dir: &Path) -> bool {
+    for _ in 0..3 {
+        let open = open_programs(dir);
+        if open.is_empty() {
+            return false;
+        }
+        open.into_iter().for_each(crate::system::terminate);
+        // Windows tarda un instante en soltar el archivo.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+    !open_programs(dir).is_empty()
+}
+
+fn window_error() -> String {
+    "La ventana de VS Voxi está abierta. Guarda lo que tengas a medias y ciérrala para seguir".into()
+}
+
+/// Mueve un archivo a la carpeta `ASIDE`. Windows no deja borrar ni sustituir un programa en marcha,
+/// pero sí cambiarlo de sitio.
+fn set_aside(dir: &Path, file: &Path) -> io::Result<PathBuf> {
+    let place = dir.join(ASIDE);
+    fs::create_dir_all(&place)?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let free = (0..).map(|i| place.join(format!("{i}-{name}"))).find(|p| !p.exists()).unwrap();
+    fs::rename(file, &free)?;
+    Ok(free)
+}
+
+/// Coloca `new` en `target`, aunque `target` sea un programa en marcha.
+fn replace(dir: &Path, new: &Path, target: &Path) -> io::Result<()> {
+    if fs::rename(new, target).is_ok() {
+        return Ok(());
+    }
+    let old = target.exists().then(|| set_aside(dir, target)).transpose()?;
+    fs::rename(new, target).inspect_err(|_| {
+        if let Some(old) = old {
+            let _ = fs::rename(old, target);
+        }
+    })
+}
+
+/// Aparta el programa, para que Claude o Codex no puedan volver a arrancarlo, y cierra lo que esté en marcha.
+/// Si `job` falla, el programa vuelve a su sitio.
+fn with_program_closed(dir: &Path, job: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let exe = dir.join(EXE);
+    // Solo una carpeta con VS Voxi dentro: nunca se cierran programas de otra carpeta.
+    if !exe.is_file() {
+        return job();
+    }
+    let old = set_aside(dir, &exe).map_err(|e| format!("No se pudo apartar la versión anterior de VS Voxi: {e}"))?;
+    close_programs(dir);
+    let result = job();
+    if result.is_err() && !exe.exists() {
+        let _ = fs::rename(&old, &exe);
+    }
+    // Lo que siga en uso se borra en la próxima actualización o al desinstalar.
+    let _ = fs::remove_dir_all(dir.join(ASIDE));
+    result
 }
 
 fn home() -> PathBuf {
@@ -342,9 +385,13 @@ fn install(app: &AppHandle, options: &Options) -> Result<(), String> {
         return Err("Elige una carpeta completa, por ejemplo C:\\Users\\…\\VS Voxi".into());
     }
     fs::create_dir_all(&dir).map_err(|e| format!("No se puede usar esa carpeta: {e}"))?;
-    if running(&dir) {
-        return Err(busy_error());
+    if window_open(&dir) {
+        return Err(window_error());
     }
+    with_program_closed(&dir, || copy_program(app, options, &dir))
+}
+
+fn copy_program(app: &AppHandle, options: &Options, dir: &Path) -> Result<(), String> {
     let legacy = registry::read(LEGACY_KEY, "InstallLocation").is_some();
     let mut archive = zip::ZipArchive::new(Cursor::new(PAYLOAD)).map_err(text)?;
     let total: u64 = (0..archive.len()).filter_map(|i| archive.by_index(i).ok().map(|f| f.size())).sum::<u64>() + WEBVIEW2.len() as u64;
@@ -370,7 +417,7 @@ fn install(app: &AppHandle, options: &Options) -> Result<(), String> {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(mode));
         }
-        fs::rename(&temporary, &target).map_err(|e| format!("No se pudo colocar {}: {e}", name.display()))?;
+        replace(dir, &temporary, &target).map_err(|e| format!("No se pudo colocar {}: {e}", name.display()))?;
         let _ = app.emit("copia", Copying { done, total });
     }
     // WebView2 junto al programa: VS Voxi lo usa si algún día falta en el equipo.
@@ -383,7 +430,8 @@ fn install(app: &AppHandle, options: &Options) -> Result<(), String> {
     let own = std::env::current_exe().map_err(text)?;
     let uninstaller = dir.join(UNINSTALLER);
     if own != uninstaller {
-        fs::copy(&own, &uninstaller).map_err(|e| format!("No se pudo preparar el desinstalador: {e}"))?;
+        let temporary = dir.join(format!("{UNINSTALLER}.nuevo"));
+        fs::copy(&own, &temporary).and_then(|_| replace(dir, &temporary, &uninstaller)).map_err(|e| format!("No se pudo preparar el desinstalador: {e}"))?;
     }
     let exe = dir.join(EXE);
     let (exe_s, dir_s) = (exe.display().to_string(), dir.display().to_string());
@@ -485,27 +533,35 @@ fn relaunch_from_temp(dir: &Path) -> io::Result<()> {
 }
 
 fn remove_path(path: &Path) -> Result<(), String> {
-    let result = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
-    match result {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("No se pudo borrar {}: {e}", path.display())),
-        _ => Ok(()),
+    let mut tries = 0;
+    loop {
+        let result = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+        match result {
+            // Un programa recién cerrado o el antivirus pueden retener el archivo un momento.
+            Err(e) if e.kind() != io::ErrorKind::NotFound && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("No se pudo borrar {}: {e}", path.display())),
+            _ => return Ok(()),
+        }
     }
 }
 
 fn uninstall(app: &AppHandle, dir: &Path, delete_data: bool) -> Result<(), String> {
-    if running(dir) {
-        return Err(busy_error());
+    if window_open(dir) {
+        return Err(window_error());
     }
     // Primero se quita la conexión MCP de Claude y Codex, mientras VS Voxi sigue ahí.
     if dir.join(EXE).exists() {
         let _ = vs_voxi(dir, &format!("--mcp-unregister={}", MCP_TARGETS.join(","))).output();
     }
-    // Claude o Codex pueden haberlo arrancado otra vez entretanto.
-    if close_programs(dir) {
-        return Err(busy_error());
-    }
+    with_program_closed(dir, || remove_program(app, dir, delete_data))
+}
+
+fn remove_program(app: &AppHandle, dir: &Path, delete_data: bool) -> Result<(), String> {
     // Solo lo que puso el instalador o creó VS Voxi junto a él, nunca la carpeta entera a ciegas.
-    let mut gone: Vec<PathBuf> = [EXE, "tools", "docs", "build-info.json", "components", "engine", "voxi", "unins000.exe", "unins000.dat", "unins000.msg"]
+    let mut gone: Vec<PathBuf> = [EXE, ASIDE, "tools", "docs", "build-info.json", "components", "engine", "voxi", "unins000.exe", "unins000.dat", "unins000.msg"]
         .iter()
         .map(|f| dir.join(f))
         .collect();
@@ -580,7 +636,7 @@ fn status(app: AppHandle, setup: State<'_, Setup>) -> Status {
         modules: modules(&dir),
         app_size: app_size(),
         free_disk: free_disk(&dir),
-        running: running(&dir),
+        running: window_open(&dir),
         shortcuts: Shortcuts { desktop: exists(0), start_menu: exists(1) },
         clients: clients(),
         user_data: user_data(&dir),
@@ -610,10 +666,23 @@ fn writable(dir: String) -> bool {
     ok
 }
 
-/// La persona ha pulsado «Cerrar VS Voxi». Devuelve si sigue en uso.
+/// La persona ha pulsado «Cerrar VS Voxi». Devuelve si su ventana sigue abierta.
 #[tauri::command]
 async fn close_running(dir: String) -> Result<bool, String> {
-    blocking(move || Ok(close_programs(Path::new(&dir)))).await
+    blocking(move || {
+        let dir = Path::new(&dir);
+        // Solo una carpeta con VS Voxi dentro: nunca se cierran programas de otra carpeta.
+        if dir.join(EXE).is_file() {
+            close_programs(dir);
+        }
+        Ok(window_open(dir))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn is_window_open(dir: String) -> Result<bool, String> {
+    blocking(move || Ok(window_open(Path::new(&dir)))).await
 }
 
 #[tauri::command]
@@ -739,7 +808,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            status, space, writable, close_running, pick_folder, install_app, connect_mcp, install_modules, cancel, open_app, uninstall_app, minimize, close, test_log, test_shot
+            status, space, writable, close_running, is_window_open, pick_folder, install_app, connect_mcp, install_modules, cancel, open_app, uninstall_app, minimize, close, test_log, test_shot
         ])
         .build(tauri::generate_context!())
         .expect("error al iniciar el instalador de VS Voxi")
@@ -800,16 +869,33 @@ mod tests {
             fs::copy(&program, &exe).unwrap();
             Command::new(exe).args(args).stdout(Stdio::null()).spawn().unwrap()
         };
-        assert!(!running(ours.path()));
+        assert!(open_programs(ours.path()).is_empty());
         let (mut mine, mut foreign) = (start(ours.path()), start(other.path()));
         std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(running(ours.path()));
+        assert_eq!(open_programs(ours.path()).len(), 1);
+        assert!(!window_open(ours.path()), "un programa sin ventana no debe bloquear");
+        let exe = ours.path().join(EXE);
+
+        // Aunque siga en marcha se puede sustituir.
+        let new = ours.path().join("nuevo");
+        fs::write(&new, "versión nueva").unwrap();
+        replace(ours.path(), &new, &exe).unwrap();
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "versión nueva");
+        assert!(mine.try_wait().unwrap().is_none());
+
         // En Linux el proceso terminado sigue en la lista hasta que su padre lo recoge.
         let waiter = std::thread::spawn(move || mine.wait().unwrap());
-        assert!(!close_programs(ours.path()), "sigue en uso");
+        // Si algo falla, el programa vuelve a su sitio; mientras tanto nadie puede arrancarlo.
+        let failed = with_program_closed(ours.path(), || {
+            assert!(!exe.exists());
+            Err("fallo".into())
+        });
+        assert_eq!(failed, Err("fallo".into()));
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "versión nueva");
         assert!(!waiter.join().unwrap().success());
+        assert!(open_programs(ours.path()).is_empty());
+        assert!(!ours.path().join(ASIDE).exists());
         assert!(foreign.try_wait().unwrap().is_none(), "ha cerrado un programa de otra carpeta");
-        fs::remove_file(ours.path().join(EXE)).unwrap();
         let _ = foreign.kill();
         let _ = foreign.wait();
     }

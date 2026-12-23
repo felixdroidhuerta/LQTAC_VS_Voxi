@@ -23,8 +23,35 @@ pub fn processes_in(dir: &Path) -> Vec<(u32, PathBuf)> {
     let Ok(dir) = std::fs::canonicalize(dir) else { return Vec::new() };
     all_processes()
         .into_iter()
-        .filter(|(pid, exe)| *pid != std::process::id() && std::fs::canonicalize(exe).is_ok_and(|e| e.starts_with(&dir)))
+        .filter(|(pid, exe)| *pid != std::process::id() && inside(exe, &dir))
         .collect()
+}
+
+/// Si el programa se ha movido estando en marcha, Windows puede dar aún su ruta anterior: vale la de su carpeta.
+fn inside(exe: &Path, dir: &Path) -> bool {
+    std::fs::canonicalize(exe).or_else(|_| std::fs::canonicalize(exe.parent().unwrap_or(exe))).is_ok_and(|e| e.starts_with(dir))
+}
+
+/// El proceso tiene alguna ventana visible, también minimizada.
+#[cfg(windows)]
+pub fn has_window(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+    unsafe extern "system" fn look(window: HWND, data: LPARAM) -> i32 {
+        let search = &mut *(data as *mut (u32, bool));
+        let mut owner = 0;
+        GetWindowThreadProcessId(window, &mut owner);
+        search.1 = owner == search.0 && IsWindowVisible(window) != 0;
+        (!search.1) as i32
+    }
+    let mut search = (pid, false);
+    unsafe { EnumWindows(Some(look), &mut search as *mut _ as LPARAM) };
+    search.1
+}
+
+#[cfg(not(windows))]
+pub fn has_window(_: u32) -> bool {
+    false
 }
 
 #[cfg(windows)]

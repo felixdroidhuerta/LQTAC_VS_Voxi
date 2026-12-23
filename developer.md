@@ -15,11 +15,12 @@
 | `src-tauri/src/tts.rs` | Edge (WebSocket con Sec-MS-GEC), Azure (REST), Matxa (Gradio HTTP), Qwen/Melo/OpenVoice (scripts de sus componentes), perfiles de clonación (`data/voices`), catálogo y estado. |
 | `src-tauri/src/stt.rs` | Whisper.cpp y faster-whisper (ejecutables), SRT y exportación TXT/DOCX. |
 | `src-tauri/src/projects.rs` | Proyectos `.tacvs` con caché de resúmenes y rutas confinadas a `data/projects`. |
-| `src-tauri/src/tools.rs` | Las 19 herramientas MCP con `annotations`, manifiestos para Cinema Studio y lotes por escenas. |
+| `src-tauri/src/tools.rs` | Las 20 herramientas MCP con `annotations`, manifiestos para Cinema Studio y lotes por escenas. |
 | `src-tauri/src/mcp_server.rs`, `mcp_client.rs`, `mcp_clients.rs` | Servidor stdio, cliente para servidores externos y registro en Claude Code/Codex. |
 | `src-tauri/src/qwen_profile.rs` | Convierte un perfil con muestra larga en uno para Qwen3: mejor tramo, WAV a 24 kHz, transcripción y perfil «… Qwen». |
 | `src-tauri/src/inventory.rs` | Qué hay instalado de verdad (motores, modelos, perfiles, transcripción, componentes). Va en las instrucciones de Voxi y en `voice_studio_status`. |
 | `src-tauri/src/voxi_args.rs` | Corrige y completa los argumentos que propone el modelo (rutas, voces, perfiles, formatos, ajustes no pedidos) antes del permiso, o devuelve el motivo escrito para la persona. |
+| `src-tauri/src/voxi_files.rs` | Audios adjuntos en el chat: a cuál se refiere la petición, y nombre del perfil que se crea con ellos. |
 | `src-tauri/src/voxi_processes.rs` | Procesos de Voxi: pasos encadenados con nombre, cómo se entienden desde el chat y su ejecución. |
 | `src-tauri/src/voxi_memory.rs` | Lo que Voxi aprende (`data/voxi/memory.json`): notas, peticiones aprobadas y voz habitual. |
 | `src-tauri/src/voxi.rs` | llama-server, bucle de herramientas, permisos, ajustes y servidores externos. |
@@ -64,5 +65,5 @@ El reproductor de WebKitGTK (Linux) no abre el protocolo `asset://`, y en todas 
 
 ## Pruebas
 
-- `cargo test` (en `src-tauri/`): 17 unitarias, más `tests/mcp.rs` (el EXE real en `--mcp` con FFmpeg: 19 herramientas, análisis en paralelo, pack Asterisk, división, FX, rutas fuera de proyectos, herramienta inexistente, recurso y método desconocido), `tests/voxi.rs` (modelo simulado: lectura automática, permiso, rechazo, `<tool_call>` en texto, herramienta inventada y un servidor MCP externo real: el propio EXE) y `tests/components.rs` (GitHub local: instalación y desinstalación, parte alterada, versión mínima).
+- `cargo test` (en `src-tauri/`): 17 unitarias, más `tests/mcp.rs` (el EXE real en `--mcp` con FFmpeg: 20 herramientas, análisis en paralelo, pack Asterisk, división, FX, rutas fuera de proyectos, herramienta inexistente, recurso y método desconocido), `tests/voxi.rs` (modelo simulado: lectura automática, permiso, rechazo, `<tool_call>` en texto, herramienta inventada y un servidor MCP externo real: el propio EXE) y `tests/components.rs` (GitHub local: instalación y desinstalación, parte alterada, versión mínima).
 - `test/ui-smoke.sh`: la app real con Xvfb, `VSVOXI_SMOKE=test/ui-smoke.js` (solo en compilación de desarrollo) y `test/fake_llama_server.py`.

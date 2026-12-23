@@ -91,20 +91,20 @@ function welcome() {
      <p class="note">Se instala solo para tu usuario y no hace falta ser administrador.</p>`,
     `<button class="btn link" id="cancel">Cancelar</button><span class="spacer"></span>${status.running ? '<button class="btn" id="shut">Cerrar VS Voxi</button>' : ''}<button class="btn primary" id="next" ${status.running ? 'disabled' : ''}>${update ? 'Actualizar' : 'Empezar'}</button>`,
   );
-  if (status.running) say('VS Voxi está en marcha. Si quieres, lo cierro yo.', 'aviso');
+  if (status.running) say('VS Voxi está abierto. Si quieres, lo cierro yo.', 'aviso');
   on('cancel', close);
   on('shut', () => shutDown(welcome));
   on('next', folder);
 }
 
-const openNotice = action => `<div class="alert">VS Voxi está en marcha y hay que cerrarlo para poder ${action}. Si no ves su ventana, lo usan Claude o Codex en segundo plano. Guarda antes lo que tengas sin guardar.</div>`;
+const openNotice = action => `<div class="alert">La ventana de VS Voxi está abierta y hay que cerrarla para poder ${action}. Guarda antes lo que tengas a medias.</div>`;
 
-/** Cierra VS Voxi, también el que usan Claude y Codex, y vuelve a pintar la pantalla. */
+/** Cierra VS Voxi y vuelve a pintar la pantalla. El que usan Claude y Codex sin ventana se cierra solo al instalar. */
 async function shutDown(redraw) {
   $('shut').disabled = true;
   try { status.running = await invoke('close_running', { dir: status.dir }); } catch (e) { status.running = true; }
   redraw();
-  if (status.running) say('No he podido cerrarlo. Sal de Claude y de Codex, también del icono junto al reloj, y prueba otra vez.', 'error');
+  if (status.running) say('No he podido cerrarlo. Cierra tú la ventana de VS Voxi y prueba otra vez.', 'error');
   else say('Cerrado. Ya podemos seguir.', 'exito');
 }
 
@@ -221,6 +221,18 @@ function renderTasks(tasks, cancellable) {
   });
 }
 
+/** Botones tras un fallo. Si lo que estorba es la ventana de VS Voxi, ofrece cerrarla y seguir. */
+async function offerRetry(retry) {
+  const open = await invoke('is_window_open', { dir: choice.dir || status.dir }).catch(() => false);
+  view.querySelector('.actions').innerHTML = `<button class="btn link" id="quit">Salir</button><span class="spacer"></span><button class="btn primary" id="again">${open ? 'Cerrar VS Voxi y seguir' : 'Reintentar'}</button>`;
+  on('quit', close);
+  on('again', async () => {
+    $('again').disabled = true;
+    if (open) await invoke('close_running', { dir: choice.dir || status.dir }).catch(() => {});
+    retry();
+  });
+}
+
 async function install() {
   steps(4, STEPS);
   busy = true;
@@ -258,9 +270,7 @@ async function install() {
     offCopy(); offModule(); busy = false;
     say('Algo me ha frenado. Te explico qué ha pasado.', 'error');
     renderTasks(tasks, false);
-    view.querySelector('.actions').innerHTML = '<button class="btn link" id="quit">Salir</button><span class="spacer"></span><button class="btn primary" id="again">Reintentar</button>';
-    on('quit', close);
-    on('again', () => install());
+    await offerRetry(install);
     return;
   }
   if (clients.length) {
@@ -372,9 +382,8 @@ async function remove() {
   } catch (e) {
     off(); busy = false;
     say('No he podido terminar. Te cuento por qué.', 'error');
-    screen('No se pudo desinstalar', '', `<div class="alert">${escape(errorText(e))}</div>`, '<button class="btn link" id="quit">Salir</button><span class="spacer"></span><button class="btn primary" id="again">Reintentar</button>');
-    on('quit', close);
-    on('again', () => remove());
+    screen('No se pudo desinstalar', '', `<div class="alert">${escape(errorText(e))}</div>`, '');
+    await offerRetry(remove);
     return;
   }
   off(); busy = false;

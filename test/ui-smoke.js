@@ -70,12 +70,19 @@
     const understood = box.querySelectorAll('.voxi-steps li').length; box.querySelector('[data-save]').click(); await until(() => box.querySelectorAll('.voxi-memory-item').length === 1); await step('08b-voxi-procesos'); box.querySelector('.voxi-memory-item .primary-button').click();
     await until(() => !!document.querySelector('.voxi-card')); await step('08c-voxi-proceso-permiso'); document.querySelector('.voxi-card .primary-button').click(); await until(() => [...document.querySelectorAll('#voxi-log .bot')].some(b => b.textContent.includes('3 pasos hechos'))); await step('08d-voxi-proceso-hecho');
     const processOk = understood === 3 && document.querySelectorAll('.voxi-audio').length === 2; if (!processOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA procesos: ${understood} pasos` });
+    // Adjuntos: arrastrar un audio y un archivo que no lo es, pedir un perfil y hacer algo con el adjunto.
+    const folder = tone.slice(0, -'voz_de_prueba.wav'.length), drop = paths => window.__TAURI__.event.emit('tauri://drag-drop', { paths, position: { x: 0, y: 0 } }), bots = () => [...document.querySelectorAll('#voxi-log .bot')].map(b => b.textContent);
+    await drop([folder + 'marta_muestra.wav', folder + 'notas.txt']); await until(() => document.querySelectorAll('.voxi-file').length === 1); await wait(500); await step('09-voxi-adjunto');
+    const rejected = [...document.querySelectorAll('#voxi-log .note')].some(n => n.textContent.includes('notas.txt'));
+    await ask('Crea un perfil de voz con este audio'); await until(() => bots().some(t => t.includes('hace falta la transcripción')));
+    await ask('aviso centralita'); await until(() => !!document.querySelector('.voxi-card')); document.querySelector('.voxi-card .primary-button').click(); await until(() => bots().filter(t => t.includes('3 pasos hechos')).length === 2); await step('09b-voxi-adjunto-hecho');
+    document.querySelector('.voxi-file button').click(); const filesOk = rejected && !document.querySelector('.voxi-file') && document.querySelector('#voxi-files').hidden; if (!filesOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: 'FALLA adjuntos' });
     // Lo aprendido: la conversión aprobada, una nota dicha en el chat, y borrar ambas.
     document.querySelector('#voxi-input').value = 'Cuando te diga la de siempre me refiero a Álvaro'; document.querySelector('#voxi-form').requestSubmit(); await until(() => [...document.querySelectorAll('#voxi-log .bot')].some(b => b.textContent.startsWith('Apuntado')));
     document.querySelector('#voxi-memory').click(); await wait(600); await step('07-voxi-aprendido'); const items = () => document.querySelectorAll('.voxi-memory-dialog .voxi-memory-item').length; const learned = items();
     document.querySelector('.voxi-memory-dialog .voxi-memory-item .icon-button').click(); await wait(400); const one = items(); const clear = document.querySelector('.voxi-memory-dialog [data-clear]'); clear.click(); clear.click(); await wait(400); const memoryOk = learned === 2 && one === 1 && items() === 0; document.querySelector('.voxi-memory-dialog [data-close]').click();
     if (!memoryOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA lo aprendido: ${learned}/${one}/${items()}` });
-    const ok = processOk && memoryOk && playerOk && !failed.length && document.querySelectorAll('.voxi-audio').length === 2 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
+    const ok = processOk && filesOk && memoryOk && playerOk && !failed.length && document.querySelectorAll('.voxi-audio').length === 3 && document.querySelector('.voxi-audio span').textContent.includes('voxi_16k');
     await step(ok ? 'OK' : 'FALLO');
   } catch (error) { await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: String(error?.stack || error) }).catch(() => {}); await step('ERROR'); console.error(error); }
 })();

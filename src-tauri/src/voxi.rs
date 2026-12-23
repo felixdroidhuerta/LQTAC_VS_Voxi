@@ -1,12 +1,13 @@
 //! Voxi: asistente con un modelo pequeño local (llama.cpp + Qwen3) que usa las herramientas MCP de Voice Studio y
 //! las de servidores MCP externos. Lo que solo lee se ejecuta solo; lo que crea o cambia algo espera al «Hacer» del
-//! usuario. Borrar proyectos, guardarlos y crear perfiles de clonación no están disponibles para Voxi.
+//! usuario. Borrar proyectos y guardarlos no están disponibles para Voxi.
 //!
 //! Módulo (componente «voxi»): <raíz>/voxi/voxi.json {version, engine, runtime, model, context?}, runtime/, models/.
 //! VOXI_LLAMA_URL permite usar en su lugar un servidor compatible con OpenAI ya en marcha (p. ej. otro llama-server).
 use crate::engine::Engine;
 use crate::mcp_client::McpClient;
 use crate::util::{err, R};
+use crate::voxi_files::{self, Files};
 use crate::voxi_memory::Memory;
 use crate::voxi_processes::{self, Processes};
 use serde_json::{json, Value};
@@ -22,6 +23,9 @@ pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 const MAX_ROUNDS: usize = 6;
 const RESULT_LIMIT: usize = 1800;
 const ADAPT: &str = "voice_adapt_profile_to_qwen";
+const PROFILE: &str = "voice_profile_from_audio";
+/// Lo que se puede pedir de una vez para varios adjuntos.
+const PER_FILE: [&str; 5] = ["voice_convert_audio", "voice_transcribe", "voice_render_audio", PROFILE, PROCESS];
 /// Proceso guardado por la persona. Lo lanza el programa; el modelo no ve esta herramienta.
 const PROCESS: &str = "voxi_process";
 const HIDDEN: [&str; 3] = ["voice_project_delete", "voice_save_clone_profile", "voice_project_save"];
@@ -37,11 +41,12 @@ Reglas:
 - Pon solo los parámetros que te pidan. En text, exactamente lo que quieren que se diga.
 - Si no te dicen motor ni voz, usa engine \"edge\" y voice \"es-ES-ElviraNeural\".
 - Un perfil de clonación es una voz que el usuario ha guardado con un nombre. Los motores de clonación son \"qwen\" y \"openvoice\": no son perfiles, nunca los des como tales.
-- Los perfiles que existen son solo los de PERFILES. Si preguntan por ellos, responde con esos nombres. Si no hay ninguno, dilo y explica que se crean en Clonador de voz con un WAV de 3 a 12 segundos y su transcripción.
+- Los perfiles que existen son solo los de PERFILES. Si preguntan por ellos, responde con esos nombres. Si no hay ninguno, dilo y explica que basta con adjuntar un audio con el botón 📎 y pedirte que crees el perfil.
 - Para hablar con una voz clonada usa engine \"clone\" y pon en profile el nombre exacto del perfil.
-- \"Este audio\" o \"el audio activo\" es la ruta que aparece en CONTEXTO.
+- \"Este audio\" es la ruta que aparece en CONTEXTO: el audio adjunto o, si no hay, el audio activo.
+- Para crear un perfil de voz con un audio usa voice_profile_from_audio.
 - Las herramientas que crean archivos piden permiso al usuario: llámalas directamente, la app se lo pregunta.
-- No puedes borrar ni guardar proyectos (se hace en Proyectos) ni crear perfiles de voz desde cero (en Clonador de voz): dilo.
+- No puedes borrar ni guardar proyectos (se hace en Proyectos): dilo.
 - Si te piden algo ajeno a VS Voxi, dilo con amabilidad en una frase.
 - Para lo que hace el usuario a mano (botones, menús), explícalo sin herramientas: Generación de voz, Clonador de voz, STT / Transcripción, Proyectos, Editor de audio (FX, Fusión, Conversión, IDTAG) y Configuración (Componentes, MCP).";
 
@@ -51,7 +56,13 @@ struct Toolset { list: Vec<ToolInfo>, errors: Vec<String> }
 impl Toolset { fn get(&self, name: &str) -> Option<&ToolInfo> { self.list.iter().find(|t| t.name == name) } }
 
 #[derive(Clone)]
-struct Call { id: String, name: String, args: Option<Value> }
+struct Call {
+    id: String,
+    name: String,
+    args: Option<Value>,
+    /// Parte de una misma petición para varios adjuntos: se pide permiso una vez.
+    batch: bool,
+}
 struct Paused { id: String, calls: Vec<Call>, index: usize, rounds: usize, toolset: Arc<Toolset> }
 
 #[derive(Default)]
@@ -70,8 +81,8 @@ pub struct Voxi {
     toolset: tokio::sync::Mutex<Option<Arc<Toolset>>>,
     pub memory: Memory,
     pub processes: Processes,
-    /// Lo último que ha dicho la persona y el audio que tenía abierto.
-    turn: Mutex<(String, Option<String>)>,
+    /// Lo último que ha dicho la persona y los audios con los que lo ha dicho.
+    turn: Mutex<(String, Files)>,
     edge_names: tokio::sync::Mutex<Vec<String>>,
 }
 
@@ -252,6 +263,7 @@ impl Voxi {
             "voice_generate_audition" => format!("Generar una prueba de voz con {voice}: «{}»", clip(a["text"].as_str().unwrap_or(""), 120)),
             "voice_generate_narration" => format!("Generar una narración con {voice}{}: «{}»", a["output_profile"].as_str().map(|p| format!(" en {p}")).unwrap_or_default(), clip(a["text"].as_str().unwrap_or(""), 160)),
             "voice_generate_batch" => format!("Generar {} narraciones por escenas", a["scenes"].as_array().map(Vec::len).unwrap_or(0)),
+            PROFILE => format!("Crear el perfil de voz «{}» con {}", a["name"].as_str().unwrap_or("?"), base_name(&a["input_path"])),
             ADAPT => format!("Crear el perfil «{}» para Qwen3", crate::qwen_profile::new_name(a["profile"].as_str().unwrap_or("?"))),
             "voice_transcribe" => format!("Transcribir {} con {}", base_name(&a["input_path"]), if a["engine"] == "fasterwhisper" { "faster-whisper" } else { "Whisper.cpp" }),
             "voice_convert_audio" => format!("Convertir {} a {}", base_name(&a["input_path"]), a["profile"].as_str().unwrap_or("?")),
@@ -298,7 +310,7 @@ impl Voxi {
         }
         let calls = raw.into_iter().take(4).map(|(id, name, args)| {
             let args = match args { Value::String(s) => serde_json::from_str::<Value>(if s.is_empty() { "{}" } else { &s }).ok(), other => Some(other) }.filter(Value::is_object);
-            Call { id, name, args }
+            Call { id, name, args, batch: false }
         }).collect();
         (content, calls)
     }
@@ -337,7 +349,11 @@ impl Voxi {
     fn public_pending(&self, p: &Paused) -> Value {
         let call = &p.calls[p.index];
         let tool = p.toolset.get(&call.name).cloned().unwrap();
-        json!({ "id": p.id, "name": call.name, "title": tool.title, "summary": self.process_summary(call).unwrap_or_else(|| Self::describe(&tool, call.args.as_ref().unwrap_or(&json!({})))), "external": tool.external.map(|e| e.0), "destructive": tool.destructive, "process": call.name == PROCESS, "args": call.args })
+        let mut summary = self.process_summary(call).unwrap_or_else(|| Self::describe(&tool, call.args.as_ref().unwrap_or(&json!({}))));
+        let more: Vec<String> = p.calls[p.index + 1..].iter().filter(|_| call.batch).map(|c| base_name(&c.args.as_ref().unwrap()["input_path"])).collect();
+        if !more.is_empty() { summary = if call.name == PROCESS { format!("{summary} · Con {} y {}", base_name(&call.args.as_ref().unwrap()["input_path"]), more.join(", ")) } else { format!("{summary}, y lo mismo con {}", more.join(", ")) }; }
+        let rename = if call.name == PROFILE && !call.batch { call.args.as_ref().unwrap()["name"].clone() } else { Value::Null };
+        json!({ "id": p.id, "name": call.name, "title": tool.title, "summary": summary, "rename": rename, "external": tool.external.map(|e| e.0), "destructive": tool.destructive, "process": call.name == PROCESS, "args": call.args })
     }
 
     /// Lo instalado y los perfiles van siempre en las instrucciones: el modelo pequeño no suele consultarlos por su
@@ -369,7 +385,9 @@ impl Voxi {
                     self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": clip(&said, RESULT_LIMIT) }));
                     return Some(said);
                 }
-                emit(json!({ "type": "tool-start", "name": tool.name, "title": tool.title }));
+                let file = base_name(&args["input_path"]);
+                let title = if call.batch { format!("{} · {file}", tool.title) } else { tool.title.clone() };
+                emit(json!({ "type": "tool-start", "name": tool.name, "title": title }));
                 let result = match &tool.external {
                     None => crate::tools::call(engine, &tool.name, args.clone()).await,
                     Some((server, original)) => match self.external.lock().await.get(server).cloned() { Some(c) => c.call_tool(original, args.clone()).await, None => err("El servidor MCP ya no está conectado.") },
@@ -377,35 +395,39 @@ impl Voxi {
                 match result {
                     Ok(value) => {
                         let audio = if tool.read_only { None } else { Self::audio_of(&value) };
-                        if !tool.read_only && tool.external.is_none() { self.memory.learn(&self.turn.lock().unwrap().0, &tool.name, args); }
-                        emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": true, "audio": audio.map(|p| json!({ "path": p })), "generation": value.get("generation").cloned().unwrap_or(Value::Null) }));
-                        if tool.name == ADAPT { reply = Some(crate::qwen_profile::report(&value)); }
+                        if !tool.read_only && tool.external.is_none() && tool.name != PROFILE { self.memory.learn(&self.turn.lock().unwrap().0, &tool.name, args); }
+                        emit(json!({ "type": "tool-end", "name": tool.name, "title": title, "ok": true, "audio": audio.map(|p| json!({ "path": p })), "generation": value.get("generation").cloned().unwrap_or(Value::Null) }));
+                        if tool.name == ADAPT || tool.name == PROFILE { reply = Some(crate::qwen_profile::report(&value)); }
+                        // Con varios archivos el resultado se cuenta aquí: las transcripciones juntas no caben en el modelo.
+                        else if call.batch { reply = Some(if tool.name == "voice_transcribe" { format!("{file}: «{}»", value["text"].as_str().unwrap_or("").trim()) } else { format!("{file}: hecho.") }); }
                         Self::summarize(&tool.name, &value)
                     }
-                    Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": tool.title, "ok": false, "error": e })); if tool.name == ADAPT { reply = Some(e.clone()); } format!("Error: {e}") }
+                    Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": title, "ok": false, "error": e })); if tool.name == ADAPT || tool.name == PROFILE { reply = Some(e.clone()); } else if call.batch { reply = Some(format!("{file}: {e}")); } format!("Error: {e}") }
                 }
             }
         };
-        self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
+        self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": if call.batch { clip(&content, 300) } else { content } }));
         reply
     }
 
-    async fn proceed(&self, engine: &Arc<Engine>, toolset: Arc<Toolset>, mut calls: Vec<Call>, mut index: usize, mut rounds: usize, emit: &Emit) -> R<Value> {
+    async fn proceed(&self, engine: &Arc<Engine>, toolset: Arc<Toolset>, mut calls: Vec<Call>, mut index: usize, mut rounds: usize, mut replies: Vec<String>, emit: &Emit) -> R<Value> {
         loop {
             while index < calls.len() {
                 if let Some(right) = crate::voxi_args::right_tool(&calls[index].name, &self.turn.lock().unwrap().0) { calls[index].name = right.into(); }
                 if let (Some(tool), Some(args)) = (toolset.get(&calls[index].name), calls[index].args.clone()) {
                     if tool.external.is_none() {
-                        let (said, active) = self.turn.lock().unwrap().clone();
-                        match crate::voxi_args::prepare(engine, &tool.name, args, &said, active.as_deref()).await {
+                        let (said, files) = self.turn.lock().unwrap().clone();
+                        match crate::voxi_args::prepare(engine, &tool.name, args, &said, &files).await {
                             Ok(ready) => calls[index].args = Some(ready),
                             // El motivo ya está escrito para la persona: se le dice tal cual, sin otra vuelta del modelo.
                             Err(reason) => {
+                                replies.push(reason.clone());
+                                let told = replies.join("\n");
                                 let mut m = self.messages.lock().unwrap();
                                 for (i, c) in calls[index..].iter().enumerate() { m.push(json!({ "role": "tool", "tool_call_id": c.id, "content": if i == 0 { format!("No se ha hecho: {reason}") } else { "No se ha hecho.".into() } })); }
-                                m.push(json!({ "role": "assistant", "content": reason }));
+                                m.push(json!({ "role": "assistant", "content": told }));
                                 Self::trim_history(&mut m);
-                                return Ok(json!({ "reply": reason, "pending": null }));
+                                return Ok(json!({ "reply": told, "pending": null }));
                             }
                         }
                     }
@@ -415,6 +437,7 @@ impl Voxi {
                     // El modelo no puede saltarse el permiso: solo vale si lo ha pedido la persona con sus palabras.
                     let ordered = tool.name == ADAPT && crate::voxi_args::asks_to_adapt(&self.turn.lock().unwrap().0);
                     let ordered = ordered || (tool.name == PROCESS && self.processes.get(call.args.as_ref().unwrap()["process"].as_str().unwrap_or("")).is_some_and(|p| p["ask"] == false));
+                    let ordered = ordered || (call.batch && index > 0);
                     if !tool.read_only && !ordered && !self.allow.lock().unwrap().contains(&tool.name) {
                         let paused = Paused { id: uuid::Uuid::new_v4().to_string(), calls, index, rounds, toolset: toolset.clone() };
                         let pending = self.public_pending(&paused);
@@ -424,7 +447,9 @@ impl Voxi {
                     }
                 }
                 index += 1;
-                if let Some(reply) = self.run_call(engine, &call, &toolset, emit).await.filter(|_| index == calls.len()) {
+                replies.extend(self.run_call(engine, &call, &toolset, emit).await);
+                if index == calls.len() && !replies.is_empty() {
+                    let reply = replies.join("\n");
                     self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": reply }));
                     return Ok(json!({ "reply": reply, "pending": null }));
                 }
@@ -444,10 +469,25 @@ impl Voxi {
                 Self::trim_history(&mut m);
                 return Ok(json!({ "reply": reply, "pending": null }));
             }
+            let new_calls = self.for_each_file(new_calls);
             self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": content, "tool_calls": new_calls.iter().map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.args.clone().unwrap_or(json!({})).to_string() } })).collect::<Vec<_>>() }));
             calls = new_calls;
             index = 0;
+            replies.clear();
         }
+    }
+
+    /// «Transcríbelos»: la misma acción para cada adjunto.
+    fn for_each_file(&self, calls: Vec<Call>) -> Vec<Call> {
+        let (said, files) = self.turn.lock().unwrap().clone();
+        let same = calls.first().is_some_and(|f| PER_FILE.contains(&f.name.as_str()) && f.args.is_some() && calls.iter().all(|c| c.name == f.name));
+        if !same || files.attached.len() < 2 || !voxi_files::about_all(&crate::voxi_args::plain(&said)) { return calls; }
+        files.attached.iter().map(|path| {
+            let mut args = calls[0].args.clone().unwrap();
+            args.as_object_mut().unwrap().remove("name");
+            args["input_path"] = json!(path);
+            Call { id: uuid::Uuid::new_v4().to_string(), name: calls[0].name.clone(), args: Some(args), batch: true }
+        }).collect()
     }
 
     async fn guarded<F: std::future::Future<Output = R<Value>>>(&self, engine: &Arc<Engine>, emit: &Emit, needs_model: bool, task: F) -> R<Value> {
@@ -475,11 +515,14 @@ impl Voxi {
         if self.paused.lock().unwrap().is_some() { return err("Antes responde a la acción que Voxi te ha propuesto."); }
         let context = &payload["context"];
         let mut parts = Vec::new();
-        if let Some(a) = context["audioPath"].as_str() { parts.push(format!("audio activo = {a}")); }
+        let said = crate::voxi_args::plain(&text);
+        let mut files = Files::from_context(context);
+        files.fresh = !files.attached.is_empty() && files.attached != self.turn.lock().unwrap().1.attached;
+        parts.extend(files.context(&said));
         if let Some(s) = context["screen"].as_str() { parts.push(format!("pantalla = {s}")); }
         if let Some(p) = context["project"].as_str().filter(|p| !p.is_empty()) { parts.push(format!("proyecto = {p}")); }
         let line = if parts.is_empty() { String::new() } else { format!("\n\nCONTEXTO: {}", parts.join(" · ")) };
-        *self.turn.lock().unwrap() = (text.clone(), context["audioPath"].as_str().map(str::to_string));
+        *self.turn.lock().unwrap() = (text.clone(), files.clone());
         // Enseñar un proceso: se abre la ventana con los pasos entendidos para que los repase antes de guardar.
         if let Some((draft, unknown)) = voxi_processes::draft(engine, &text).await {
             let mut reply = if draft["steps"] == json!([]) { "Te abro la ventana de procesos. Ponle un nombre y añade los pasos.".to_string() } else { "He entendido estos pasos. Repásalos y pulsa «Guardar»; después bastará con que me digas el nombre del proceso.".into() };
@@ -497,9 +540,14 @@ impl Voxi {
             let spoken = text.find([':', '«', '"', '“', '\n']).map(|i| text[i..].trim_start_matches(|c: char| ":«\"“\n ".contains(c)).trim_end_matches(['»', '"', '”']).trim().to_string()).unwrap_or_default();
             if voxi_processes::needs_text(process) && spoken.is_empty() { return Ok(self.answer_directly(&text, &format!("¿Qué texto digo? Escríbemelo así: «{name}: tu texto»."))); }
             if voxi_processes::needs_profile(process) && profile.is_none() { return Ok(self.answer_directly(&text, &format!("¿Con qué perfil? Escríbemelo así: «{name} con» y el nombre del perfil."))); }
-            if voxi_processes::needs_audio(process) && context["audioPath"].as_str().is_none() { return Ok(self.answer_directly(&text, "Ese proceso trabaja con el audio activo y no hay ninguno abierto. Genera uno o ábrelo en el Editor de audio.")); }
-            process_args = Some(json!({ "process": process["id"], "text": spoken, "profile": profile, "input_path": context["audioPath"] }));
+            let all = files.attached.len() > 1 && voxi_files::about_all(&said);
+            let audio = files.active(&said).map(str::to_string);
+            if voxi_processes::needs_audio(process) && audio.is_none() && !all { return Ok(self.answer_directly(&text, &files.missing())); }
+            process_args = Some(json!({ "process": process["id"], "text": spoken, "profile": profile, "input_path": audio }));
         }
+        // Crear un perfil con un audio es un encargo inequívoco: no hace falta el modelo.
+        let new_profile = requested.is_none() && voxi_files::asks_for_profile(&text) && (!crate::voxi_args::asks_to_adapt(&text) || !files.attached.is_empty() && !profiles.iter().any(|p| crate::voxi_args::mentions(&said, &crate::voxi_args::plain(p))));
+        if new_profile && files.attached.is_empty() && files.open.is_none() { return Ok(self.answer_directly(&text, "Adjúntame el audio con 📎, o arrástralo hasta aquí, y vuelve a pedírmelo. Vale cualquier grabación de más de 3 segundos en la que se oiga bien a una sola persona.")); }
         // Un procedimiento que ya es una herramienta no se apunta: se explica cómo pedirlo.
         if crate::voxi_args::asks_to_adapt(&text) && ["cuando", "recuerda", "a partir", "desde ahora", "si te"].iter().any(|s| crate::voxi_args::plain(&text).starts_with(s)) {
             return Ok(self.answer_directly(&text, "Eso ya sé hacerlo, no hace falta que lo apunte. Dime «Convierte el perfil … a Qwen3» con el nombre del perfil: elijo sus 12 segundos más limpios, los guardo en WAV a 24 kHz, los transcribo y creo un perfil nuevo con «Qwen» al final del nombre. Lo hago sin pedirte permiso y el original no cambia."));
@@ -515,19 +563,18 @@ impl Voxi {
         // Qué hay instalado se contesta con los datos, sin que el modelo pueda equivocarse.
         if let Some(reply) = crate::inventory::answer(&crate::inventory::collect(engine), &text) { return Ok(self.answer_directly(&text, &reply)); }
         let emit2 = emit.clone();
-        let needs_model = process_args.is_none();
+        let needs_model = process_args.is_none() && !new_profile;
         self.guarded(engine, &emit, needs_model, async move {
             let toolset = self.tools().await;
             self.messages.lock().unwrap().push(json!({ "role": "user", "content": clip(&text, 1500) + &line }));
             // Convertir un perfil a Qwen3 es un encargo inequívoco: va directo a su herramienta.
             let mut calls = Vec::new();
-            let direct = process_args.map(|a| (PROCESS, a)).or_else(|| crate::voxi_args::asks_to_adapt(&text).then(|| (ADAPT, json!({}))));
+            let direct = process_args.map(|a| (PROCESS, a)).or_else(|| new_profile.then(|| (PROFILE, json!({})))).or_else(|| crate::voxi_args::asks_to_adapt(&text).then(|| (ADAPT, json!({}))));
             if let Some((name, args)) = direct {
-                let call = Call { id: uuid::Uuid::new_v4().to_string(), name: name.into(), args: Some(args.clone()) };
-                self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": call.id, "type": "function", "function": { "name": call.name, "arguments": args.to_string() } }] }));
-                calls.push(call);
+                calls = self.for_each_file(vec![Call { id: uuid::Uuid::new_v4().to_string(), name: name.into(), args: Some(args), batch: false }]);
+                self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": "", "tool_calls": calls.iter().map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.args.as_ref().unwrap().to_string() } })).collect::<Vec<_>>() }));
             }
-            let mut result = self.proceed(engine, toolset.clone(), calls, 0, 0, &emit2).await?;
+            let mut result = self.proceed(engine, toolset.clone(), calls, 0, 0, Vec::new(), &emit2).await?;
             if !toolset.errors.is_empty() { result["warnings"] = json!(toolset.errors); }
             Ok(result)
         }).await
@@ -539,26 +586,32 @@ impl Voxi {
         let approve = payload["approve"] == true;
         let remember = payload["remember"] == true;
         let emit2 = emit.clone();
-        let needs_model = paused.calls[paused.index].name != PROCESS;
+        let needs_model = payload["approve"] == true && ![PROCESS, PROFILE].contains(&paused.calls[paused.index].name.as_str());
         self.guarded(engine, &emit, needs_model, async move {
-            let call = paused.calls[paused.index].clone();
+            let mut call = paused.calls[paused.index].clone();
             let tool = paused.toolset.get(&call.name).cloned().unwrap();
+            // El nombre del perfil se puede corregir en la propia tarjeta.
+            if let (true, Some(name), Some(args)) = (call.name == PROFILE && !call.batch, payload["name"].as_str().map(str::trim).filter(|n| !n.is_empty()), call.args.as_mut()) { args["name"] = json!(clip(name, 40)); }
+            let mut replies = Vec::new();
             if approve {
                 if remember && !tool.destructive && tool.name != PROCESS { self.allow.lock().unwrap().insert(tool.name.clone()); }
-                if let Some(reply) = self.run_call(engine, &call, &paused.toolset, &emit2).await.filter(|_| paused.index + 1 == paused.calls.len()) {
+                replies.extend(self.run_call(engine, &call, &paused.toolset, &emit2).await);
+                if paused.index + 1 == paused.calls.len() && !replies.is_empty() {
+                    let reply = replies.join("\n");
                     self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": reply }));
                     return Ok(json!({ "reply": reply, "pending": null }));
                 }
             } else {
                 if let Some(args) = &call.args { self.memory.unlearn(&self.turn.lock().unwrap().0, &tool.name, args); }
-                self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": call.id, "content": "El usuario no ha autorizado esta acción. No la repitas salvo que te lo pida." }));
-                if tool.name == PROCESS {
-                    let reply = "Vale, no lo ejecuto.";
+                // Un «No» vale para toda la petición cuando era para varios archivos.
+                for c in paused.calls[paused.index..].iter().take_while(|c| c.id == call.id || call.batch) { self.messages.lock().unwrap().push(json!({ "role": "tool", "tool_call_id": c.id, "content": "El usuario no ha autorizado esta acción. No la repitas salvo que te lo pida." })); }
+                if call.batch || paused.index + 1 == paused.calls.len() {
+                    let reply = if tool.name == PROCESS { "Vale, no lo ejecuto." } else { "Vale, no lo hago." };
                     self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": reply }));
                     return Ok(json!({ "reply": reply, "pending": null }));
                 }
             }
-            self.proceed(engine, paused.toolset.clone(), paused.calls.clone(), paused.index + 1, paused.rounds, &emit2).await
+            self.proceed(engine, paused.toolset.clone(), paused.calls.clone(), paused.index + 1, paused.rounds, replies, &emit2).await
         }).await
     }
 
@@ -566,6 +619,7 @@ impl Voxi {
         self.messages.lock().unwrap().clear();
         *self.paused.lock().unwrap() = None;
         self.allow.lock().unwrap().clear();
+        *self.turn.lock().unwrap() = Default::default();
         self.status()
     }
 

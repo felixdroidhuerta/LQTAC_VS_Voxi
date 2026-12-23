@@ -19,11 +19,15 @@ async fn voxi_con_permisos_y_mcp_externo() {
         // 2. escritura: permiso y aprobación
         call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "wav_16k", "name": "voxi16" }), "a2"), say("Convertido."),
         // 3. rechazo
-        call("voice_merge_audio", json!({ "input_paths": [tone_s, tone_s] }), "a3"), say("Vale, no lo uno."),
+        call("voice_merge_audio", json!({ "input_paths": [tone_s, tone_s] }), "a3"),
         // 4. llamada escrita en el texto + herramienta inventada
         say("<tool_call>{\"name\":\"voice_list_clone_profiles\",\"arguments\":{}}</tool_call>"), call("borrar_todo", json!({}), "a5"), say("No puedo hacer eso."),
         // 5. servidor MCP externo (escritura: pide permiso)
         call("externo__voice_split_audio", json!({ "input_path": tone_s, "split_points": [1] }), "a6"), say("Dividido con el servidor externo."),
+        // 6. varios adjuntos: el modelo solo propone el primero
+        call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "mp3" }), "a7"), call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "wav" }), "a8"),
+        // 7. el modelo se equivoca de adjunto
+        call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "mp3" }), "a9"),
     ]);
     let base = common::serve(handler).await;
     std::env::set_var("VOXI_LLAMA_URL", &base);
@@ -59,7 +63,7 @@ async fn voxi_con_permisos_y_mcp_externo() {
 
     let r = voxi.send(&engine, &json!({ "text": "únelos" }), emit.clone()).await.unwrap();
     let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": false }), emit.clone()).await.unwrap();
-    assert_eq!(r["reply"], "Vale, no lo uno.");
+    assert_eq!(r["reply"], "Vale, no lo hago.");
     assert!(!events.lock().unwrap().iter().any(|e| e["name"] == "voice_merge_audio"));
 
     let r = voxi.send(&engine, &json!({ "text": "perfiles" }), emit.clone()).await.unwrap();
@@ -77,6 +81,25 @@ async fn voxi_con_permisos_y_mcp_externo() {
     assert_eq!(r["reply"], "Dividido con el servidor externo.");
     let last = requests.lock().unwrap().last().unwrap().clone();
     assert!(last["messages"].as_array().unwrap().iter().rev().find(|m| m["role"] == "tool").unwrap()["content"].as_str().unwrap().contains("parte_02"));
+
+    // Adjuntos: varios archivos con un solo permiso, sin otra vuelta del modelo.
+    let second = common::tone(dir.path(), "dos.wav", 2).to_string_lossy().to_string();
+    let context = json!({ "files": [tone_s, second], "audioPath": null });
+    let r = voxi.send(&engine, &json!({ "text": "conviértelos a mp3", "context": context }), emit.clone()).await.unwrap();
+    assert_eq!(r["pending"]["summary"], "Convertir voz.wav a mp3, y lo mismo con dos.wav");
+    assert!(requests.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("audios adjuntos ="));
+    let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": true }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "voz.wav: hecho.\ndos.wav: hecho.");
+    let r = voxi.send(&engine, &json!({ "text": "conviértelos a wav", "context": context }), emit.clone()).await.unwrap();
+    let before = events.lock().unwrap().len();
+    let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": false }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "Vale, no lo hago.");
+    assert_eq!(events.lock().unwrap().len(), before, "un No vale para todos");
+    let r = voxi.send(&engine, &json!({ "text": "convierte dos.wav a mp3", "context": context }), emit.clone()).await.unwrap();
+    assert_eq!(r["pending"]["summary"], "Convertir dos.wav a mp3");
+    voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": false }), emit.clone()).await.unwrap();
+    let r = voxi.send(&engine, &json!({ "text": "crea un perfil con este audio" }), emit.clone()).await.unwrap();
+    assert!(r["reply"].as_str().unwrap().contains("📎"));
     voxi.shutdown().await;
     std::env::remove_var("VOXI_LLAMA_URL");
 }

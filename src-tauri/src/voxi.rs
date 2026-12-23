@@ -351,8 +351,8 @@ impl Voxi {
         let tool = p.toolset.get(&call.name).cloned().unwrap();
         let mut summary = self.process_summary(call).unwrap_or_else(|| Self::describe(&tool, call.args.as_ref().unwrap_or(&json!({}))));
         let more: Vec<String> = p.calls[p.index + 1..].iter().filter(|_| call.batch).map(|c| base_name(&c.args.as_ref().unwrap()["input_path"])).collect();
-        if !more.is_empty() { summary = if call.name == PROCESS { format!("{summary} · Con {} y {}", base_name(&call.args.as_ref().unwrap()["input_path"]), more.join(", ")) } else { format!("{summary}, y lo mismo con {}", more.join(", ")) }; }
-        let rename = if call.name == PROFILE && !call.batch { call.args.as_ref().unwrap()["name"].clone() } else { Value::Null };
+        if !more.is_empty() { summary = format!("{summary}, y lo mismo con {}", more.join(", ")); }
+        let rename = if [PROFILE, PROCESS].contains(&call.name.as_str()) && !call.batch { call.args.as_ref().unwrap()["name"].clone() } else { Value::Null };
         json!({ "id": p.id, "name": call.name, "title": tool.title, "summary": summary, "rename": rename, "external": tool.external.map(|e| e.0), "destructive": tool.destructive, "process": call.name == PROCESS, "args": call.args })
     }
 
@@ -543,7 +543,8 @@ impl Voxi {
             let all = files.attached.len() > 1 && voxi_files::about_all(&said);
             let audio = files.active(&said).map(str::to_string);
             if voxi_processes::needs_audio(process) && audio.is_none() && !all { return Ok(self.answer_directly(&text, &files.missing())); }
-            process_args = Some(json!({ "process": process["id"], "text": spoken, "profile": profile, "input_path": audio }));
+            let new_name = voxi_processes::profile_name(engine, process, audio.as_deref(), if voxi_processes::needs_text(process) { "" } else { &spoken });
+            process_args = Some(json!({ "process": process["id"], "text": spoken, "profile": profile, "input_path": audio, "name": new_name }));
         }
         // Crear un perfil con un audio es un encargo inequívoco: no hace falta el modelo.
         let new_profile = requested.is_none() && voxi_files::asks_for_profile(&text) && (!crate::voxi_args::asks_to_adapt(&text) || !files.attached.is_empty() && !profiles.iter().any(|p| crate::voxi_args::mentions(&said, &crate::voxi_args::plain(p))));
@@ -591,7 +592,7 @@ impl Voxi {
             let mut call = paused.calls[paused.index].clone();
             let tool = paused.toolset.get(&call.name).cloned().unwrap();
             // El nombre del perfil se puede corregir en la propia tarjeta.
-            if let (true, Some(name), Some(args)) = (call.name == PROFILE && !call.batch, payload["name"].as_str().map(str::trim).filter(|n| !n.is_empty()), call.args.as_mut()) { args["name"] = json!(clip(name, 40)); }
+            if let (true, Some(name), Some(args)) = ([PROFILE, PROCESS].contains(&call.name.as_str()) && !call.batch, payload["name"].as_str().map(str::trim).filter(|n| !n.is_empty()), call.args.as_mut()) { args["name"] = json!(clip(name, 40)); }
             let mut replies = Vec::new();
             if approve {
                 if remember && !tool.destructive && tool.name != PROCESS { self.allow.lock().unwrap().insert(tool.name.clone()); }

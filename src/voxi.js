@@ -101,7 +101,7 @@
     row.className = 'tool ' + (data.ok ? 'ok' : 'fail');
     row.textContent = data.ok ? data.title : `${data.title}: ${data.error}`;
     if (data.audio) audioCard(data.audio, data.title);
-    if (data.ok && ['voice_adapt_profile_to_qwen', 'voice_profile_from_audio'].includes(data.name)) refreshCloneProfiles();
+    if (data.ok && (data.profiles || ['voice_adapt_profile_to_qwen', 'voice_profile_from_audio'].includes(data.name))) refreshCloneProfiles();
     // Las voces que genera Voxi también aparecen en el panel «Última locución».
     if (data.ok && data.generation && window.showGenerationReport) window.showGenerationReport({ state: 'success', engine: data.generation.engine, voice: data.generation.voice, backend: data.generation.backend, seconds: data.generation.elapsed_seconds });
     setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado', { settle: data.ok ? 1600 : 0 });
@@ -133,7 +133,7 @@
     // El nombre del perfil se puede cambiar antes de crearlo.
     let rename = null;
     if (pending.rename) {
-      text.textContent = pending.summary.replace(/ «.*?»/, '');
+      if (!pending.process) text.textContent = pending.summary.replace(/ «.*?»/, '');
       detail.textContent = 'Usa solo voces de personas que te hayan dado permiso. El audio original no cambia.';
       rename = document.createElement('label'); rename.className = 'voxi-rename'; rename.append('Nombre del perfil');
       const field = document.createElement('input'); field.type = 'text'; field.maxLength = 40; field.value = pending.rename;
@@ -147,7 +147,8 @@
     const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'primary-button small'; yes.textContent = 'Hacer';
     const answer = approve => {
       const name = rename?.querySelector('input').value.trim();
-      if (name && name !== pending.rename) pending.summary = pending.summary.replace(`«${pending.rename}»`, `«${name}»`);
+      if (pending.process && name) pending.summary += ` · Perfil: «${name}»`;
+      else if (name && name !== pending.rename) pending.summary = pending.summary.replace(`«${pending.rename}»`, `«${name}»`);
       yes.disabled = no.disabled = true;
       // La tarjeta se queda como registro de una línea de lo que se autorizó.
       card.replaceWith(Object.assign(document.createElement('div'), { className: 'tool ' + (approve ? 'ok' : 'fail'), textContent: (approve ? 'Autorizado: ' : 'Rechazado: ') + pending.summary }));
@@ -320,12 +321,21 @@
       words.append(el('span', { textContent: process.name }), el('small', { textContent: process.labels.join(' → ') }));
       const actions = el('div', { className: 'voxi-process-actions' });
       const start = el('button', { type: 'button', className: 'primary-button small', textContent: 'Ejecutar' }), edit = el('button', { type: 'button', className: 'secondary-button small', textContent: 'Editar' }), remove = el('button', { type: 'button', className: 'secondary-button small', textContent: 'Borrar' });
-      start.onclick = () => {
+      start.onclick = async () => {
         if (working) { processMessage.textContent = 'Voxi está ocupado. Termina antes lo que tiene pendiente.'; return; }
+        // Si trabaja con un audio y no hay ninguno adjunto, se elige ahora; no se queda puesto, para elegir otro la próxima vez.
+        let picked = false;
+        if (process.needs_audio && !files.length && (process.asks_audio || typeof currentAudioPath !== 'string' || !currentAudioPath)) {
+          const chosen = await window.voiceStudio.selectAudioFile({ title: `Audio para «${process.name}»` });
+          if (chosen.canceled) return;
+          await attach([chosen.filePath]);
+          if (!files.length) { processMessage.textContent = 'No he podido abrir ese audio. Prueba con otro.'; return; }
+          picked = true;
+        }
         processDialog.close(); open();
         // Si le falta el texto o el perfil, se deja escrito el principio para completarlo.
         input.value = process.needs_text ? `${process.name}: ` : process.needs_profile ? `${process.name} con ` : process.name; input.focus();
-        if (!process.needs_text && !process.needs_profile) form.requestSubmit();
+        if (!process.needs_text && !process.needs_profile) { form.requestSubmit(); if (picked) { files = []; renderFiles(); } }
       };
       edit.onclick = () => editProcess(process);
       remove.onclick = async () => { if (remove.textContent === 'Borrar') { remove.textContent = '¿Seguro?'; return; } try { showProcesses(await window.voxi.processDelete(process.id)); } catch (error) { processMessage.textContent = error.message; } };
@@ -342,7 +352,7 @@
     renderSteps(); processForm.elements.name.focus();
   }
   function renderSteps() {
-    const { kinds, voices, effects, formats, profiles, max } = processData.options;
+    const { kinds, voices, effects, formats, profiles, languages, max } = processData.options;
     p$('[data-add]').disabled = editing.steps.length >= max;
     stepList.replaceChildren(...editing.steps.map((step, index) => {
       const row = el('li'), body = el('div', { className: 'voxi-step' });
@@ -352,6 +362,19 @@
       const list = (pairs, label) => { const select = choice(pairs, step.value, label); step.value = select.value; select.onchange = () => { step.value = select.value; }; body.append(select); };
       const field = (key, props, label, unit) => { const input = el('input', { value: step[key] ?? '', ...props }); input.setAttribute('aria-label', label); input.oninput = () => { step[key] = input.value; }; body.append(input); if (unit) body.append(el('span', { textContent: unit })); };
       if (step.kind === 'generate') { list(voices, 'Voz'); if (step.rate === undefined) step.rate = 0; field('rate', { type: 'number', min: -50, max: 50 }, 'Velocidad', '% velocidad'); field('text', { type: 'text', className: 'wide', placeholder: 'Texto fijo (vacío: lo dices al pedirlo)' }, 'Texto fijo'); }
+      else if (step.kind === 'audio') {
+        const chosen = step.value ? [[step.value, step.value.split(/[\\/]/).pop()]] : [];
+        const select = choice([['', 'El que adjunte al pedirlo'], ...chosen, ['?', chosen.length ? 'Elegir otro archivo…' : 'Siempre el mismo archivo…']], step.value, 'Audio');
+        select.title = step.value || '';
+        select.onchange = async () => {
+          if (select.value !== '?') { step.value = select.value; renderSteps(); return; }
+          const result = await window.voiceStudio.selectAudioFile({ title: 'Audio del proceso' }).catch(error => { processMessage.textContent = error.message; return { canceled: true }; });
+          if (!result.canceled) step.value = result.filePath;
+          renderSteps();
+        };
+        body.append(select);
+      }
+      else if (step.kind === 'profile') { if (!step.language) step.language = 'es'; const spoken = choice(languages, step.language, 'Idioma de la voz'); spoken.onchange = () => { step.language = spoken.value; }; body.append(spoken); field('value', { type: 'text', className: 'wide', maxLength: 40, placeholder: 'Nombre del perfil (vacío: lo eliges al pedirlo)' }, 'Nombre del perfil'); }
       else if (step.kind === 'effect') list(effects, 'Efecto');
       else if (step.kind === 'convert') list(formats, 'Formato');
       else if (step.kind === 'adapt') list([['', 'El perfil que diga al pedirlo'], ...profiles.map(name => [name, name])], 'Perfil');

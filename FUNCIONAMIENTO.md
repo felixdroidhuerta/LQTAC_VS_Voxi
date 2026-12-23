@@ -32,7 +32,7 @@
 ## 1.0.0 · 21/12/2026
 
 ### Voxi, asistente con IA local
-- Panel flotante (botón Voxi de la barra superior o «Voxi · asistente» en el menú). Se arrastra, no bloquea la app y se cierra con Esc.
+- Panel flotante (botón redondo de Voxi, abajo a la derecha). Se arrastra, no bloquea la app y se cierra con Esc.
 - Modelo local con llama.cpp + Qwen3, sin pensamiento (`enable_thinking: false`), con 8192 de contexto por defecto (`context` en `voxi.json`). Solo escucha en 127.0.0.1.
 - Usa las herramientas MCP de Voice Studio dentro de la app. Lo que solo lee (estado, catálogo, análisis, perfiles, proyectos, progreso de lotes) se ejecuta solo. Lo que crea archivos (pruebas, narraciones, lotes, transcripción, conversión, fusión, división, edición) muestra una tarjeta con «Hacer» y «No». Borrar proyectos, guardar proyectos y crear perfiles de clonación no están disponibles para Voxi.
 - Conoce el audio activo, la pantalla y el nombre del proyecto. Los audios nuevos aparecen con «Abrir en el editor» (los carga como toma) y «Mostrar archivo».

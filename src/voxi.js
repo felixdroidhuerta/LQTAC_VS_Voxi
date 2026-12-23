@@ -237,7 +237,6 @@
   // Misma API que el botón de demostración (Voxi-boton-animado.html).
   window.VoxiAssistant = Object.freeze({ setState: name => setSprite(name), open, close });
   launcher.addEventListener('click', () => panel.classList.contains('open') ? close() : open());
-  document.querySelector('#voxi-nav')?.addEventListener('click', open);
   q('#voxi-close').onclick = close;
   q('#voxi-new').onclick = async () => { await window.voxi.reset(); log.replaceChildren(); greeted = false; setWorking(false); open(); };
   q('#voxi-speak').onclick = async () => { await window.voxi.saveSettings({ speak: !status?.settings?.speak }); await refreshStatus(); note(status.settings.speak ? 'Leeré mis respuestas en voz alta.' : 'Dejo de leer en voz alta.'); };

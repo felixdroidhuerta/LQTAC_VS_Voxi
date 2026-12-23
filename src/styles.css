@@ -279,8 +279,6 @@ select:focus, textarea:focus, input:focus { border-color: var(--purple-2); box-s
 .primary-button { background: linear-gradient(135deg, #7c4dff, #b37bff); box-shadow: 0 6px 18px rgba(124, 77, 255, .28); }
 .nav-item span { color: var(--purple-2); }
 .status-dot { background: var(--green); }
-.voxi-nav { display: flex; align-items: center; gap: 8px; margin-top: 6px; border-color: rgba(242, 180, 65, .28); background: rgba(242, 180, 65, .06); color: #fbe7c0; }
-.voxi-nav img { width: 26px; height: 26px; margin-left: -3px; }
 .generation-report { margin: 14px 2px 0; padding: 13px 14px; border: 1px solid rgba(139, 92, 246, .38); border-radius: 12px; background: linear-gradient(160deg, rgba(139, 92, 246, .14), rgba(13, 10, 25, .7)); font-size: 12px; }
 .generation-report-title { margin: 0 0 6px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
 .generation-report > strong { display: block; margin-bottom: 8px; color: var(--purple-2); font-size: 13px; }
@@ -290,7 +288,6 @@ select:focus, textarea:focus, input:focus { border-color: var(--purple-2); box-s
 .generation-report dl { display: grid; gap: 6px; margin: 0; }
 .generation-report dt { color: var(--muted); font-size: 11px; }
 .generation-report dd { margin: 1px 0 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-.voxi-nav:hover { border-color: var(--gold); background: rgba(242, 180, 65, .13); color: #fff; }
 .components-panel { margin-top: 18px; padding-top: 18px; border-top: 1px solid rgba(132, 108, 186, .22); }
 .components-note { margin: -8px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .components-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

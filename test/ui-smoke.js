@@ -76,6 +76,11 @@
     const rejected = [...document.querySelectorAll('#voxi-log .note')].some(n => n.textContent.includes('notas.txt'));
     await ask('Crea un perfil de voz con este audio'); await until(() => bots().some(t => t.includes('hace falta la transcripción')));
     await ask('aviso centralita'); await until(() => !!document.querySelector('.voxi-card')); document.querySelector('.voxi-card .primary-button').click(); await until(() => bots().filter(t => t.includes('3 pasos hechos')).length === 2); await step('09b-voxi-adjunto-hecho');
+    // Un proceso que parte del audio adjunto y crea un perfil: se entiende en el chat y se comprueba antes de empezar.
+    await ask('Cuando te diga voz nueva: usa el audio que adjunte y crea un perfil de voz'); await until(() => box.open); const kinds = [...box.querySelectorAll('.voxi-steps li')].map(li => li.querySelector('select').value).join(); await step('09c-voxi-proceso-audio');
+    box.querySelector('[data-save]').click(); await until(() => box.querySelectorAll('.voxi-memory-item').length === 2); [...box.querySelectorAll('.voxi-memory-item')].find(i => i.textContent.includes('voz nueva')).querySelector('.primary-button').click();
+    await until(() => !!document.querySelector('.voxi-card')); const proposed = document.querySelector('.voxi-rename input')?.value; await step('09d-voxi-proceso-perfil'); document.querySelector('.voxi-card .primary-button').click(); await until(() => bots().some(t => t.includes('necesita la transcripción')));
+    if (kinds !== 'audio,profile' || proposed !== 'Marta muestra') await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA audio en procesos: ${kinds} ${proposed}` });
     document.querySelector('.voxi-file button').click(); const filesOk = rejected && !document.querySelector('.voxi-file') && document.querySelector('#voxi-files').hidden; if (!filesOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: 'FALLA adjuntos' });
     // Lo aprendido: la conversión aprobada, una nota dicha en el chat, y borrar ambas.
     document.querySelector('#voxi-input').value = 'Cuando te diga la de siempre me refiero a Álvaro'; document.querySelector('#voxi-form').requestSubmit(); await until(() => [...document.querySelectorAll('#voxi-log .bot')].some(b => b.textContent.startsWith('Apuntado')));

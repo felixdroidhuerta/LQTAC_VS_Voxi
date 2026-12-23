@@ -8,13 +8,16 @@ use crate::tts::{MATXA, MELO_LANGUAGES, QWEN_SPEAKERS};
 use crate::util::{err, R};
 use crate::voxi::{Emit, Voxi};
 use crate::voxi_args::{self, has, mentions, plain};
+use crate::voxi_files;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub const MAX_STEPS: usize = 12;
 const MAX_PROCESSES: usize = 50;
-const KINDS: [(&str, &str); 9] = [("generate", "Generar voz"), ("effect", "Poner efecto"), ("volume", "Cambiar volumen"), ("trim_start", "Quitar del principio"), ("trim_end", "Quitar del final"), ("cut", "Quitar un tramo"), ("convert", "Convertir formato"), ("transcribe", "Transcribir"), ("adapt", "Convertir perfil a Qwen3")];
+const KINDS: [(&str, &str); 11] = [("audio", "Usar un audio"), ("generate", "Generar voz"), ("effect", "Poner efecto"), ("volume", "Cambiar volumen"), ("trim_start", "Quitar del principio"), ("trim_end", "Quitar del final"), ("cut", "Quitar un tramo"), ("convert", "Convertir formato"), ("transcribe", "Transcribir"), ("profile", "Crear perfil de voz (Qwen3)"), ("adapt", "Convertir perfil a Qwen3")];
+/// Idioma en que se habla en la muestra de un perfil.
+const LANGUAGES: [(&str, &str); 5] = [("es", "Español"), ("en", "Inglés"), ("fr", "Francés"), ("it", "Italiano"), ("de", "Alemán")];
 const EFFECTS: [(&str, &str); 5] = [("radio", "Radio / teléfono"), ("echo", "Eco"), ("robot", "Robot"), ("bitcrusher", "Bitcrusher"), ("warm", "Voz cálida")];
 const FORMATS: [(&str, &str); 14] = [("mp3", "MP3"), ("mp3_48k", "MP3 48 kHz"), ("mp3_mono_96", "MP3 mono 96 kbps"), ("mp3_8k", "MP3 8 kHz"), ("wav", "WAV"), ("wav_24k", "WAV 24 kHz mono"), ("wav_16k", "WAV 16 kHz mono"), ("wav_8k", "WAV 8 kHz mono"), ("ulaw_8k", "ULAW 8 kHz"), ("alaw_8k", "ALAW 8 kHz"), ("sln_8k", "SLN 8 kHz"), ("sln16", "SLN 16 kHz"), ("asterisk_pack", "Paquete Asterisk"), ("universal_pack", "MP3 y WAV")];
 
@@ -32,6 +35,8 @@ fn voice_label(value: &str) -> String {
 pub fn label(step: &Value) -> String {
     let text = step["value"].as_str().unwrap_or("");
     match step["kind"].as_str().unwrap_or("") {
+        "audio" => if text.is_empty() { "Usar el audio que adjuntes".into() } else { format!("Usar «{}»", voxi_files::file_name(text)) },
+        "profile" => if text.is_empty() { "Crear un perfil de voz para Qwen3".into() } else { format!("Crear el perfil de voz «{text}» para Qwen3") },
         "generate" => { let rate = step["rate"].as_f64().filter(|r| *r != 0.0).map(|r| format!(", velocidad {r:+} %")).unwrap_or_default(); format!("Generar con {}{rate}", voice_label(text)) }
         "effect" => format!("Poner efecto {}", named(&EFFECTS, text).unwrap_or(text)),
         "volume" => format!("Volumen {:+} %", amount(step)),
@@ -49,8 +54,27 @@ fn steps(process: &Value) -> Vec<Value> { process["steps"].as_array().cloned().u
 /// Hay que decir el texto al pedirlo.
 pub fn needs_text(process: &Value) -> bool { steps(process).iter().any(|s| is(s, "generate") && s["text"].as_str().unwrap_or("").trim().is_empty()) }
 pub fn needs_profile(process: &Value) -> bool { steps(process).iter().any(|s| is(s, "adapt") && s["value"].as_str().unwrap_or("").is_empty()) }
-/// El primer paso que toca un audio no lo genera: hace falta uno abierto.
-pub fn needs_audio(process: &Value) -> bool { steps(process).iter().find(|s| !is(s, "adapt")).is_some_and(|s| !is(s, "generate")) }
+fn asks_audio(step: &Value) -> bool { is(step, "audio") && step["value"].as_str().unwrap_or("").is_empty() }
+/// Un paso pide el audio al lanzarlo, o el primero que toca un audio ni lo genera ni lo trae: hace falta uno.
+pub fn needs_audio(process: &Value) -> bool {
+    let steps = steps(process);
+    steps.iter().any(asks_audio) || steps.iter().find(|s| !is(s, "adapt")).is_some_and(|s| !is(s, "generate") && !is(s, "audio"))
+}
+/// Nombre que se propone para el perfil que crea el proceso, si no lo lleva ya puesto: el que se ha dicho o el del
+/// archivo del que sale. None si no hay que preguntarlo.
+pub fn profile_name(engine: &Engine, process: &Value, input: Option<&str>, said: &str) -> Option<String> {
+    let steps = steps(process);
+    let at = steps.iter().position(|s| is(s, "profile") && s["value"].as_str().unwrap_or("").is_empty())?;
+    if !said.is_empty() { return Some(voxi_files::free_name(&said.chars().take(40).collect::<String>(), &profile_names(engine))); }
+    let source = steps[..at].iter().rev().find(|s| is(s, "audio") || is(s, "generate"));
+    let base = match source {
+        Some(s) if is(s, "generate") => process["name"].as_str(),
+        Some(s) if !asks_audio(s) => s["value"].as_str(),
+        _ => input,
+    };
+    Some(voxi_files::name_from_file(base.unwrap_or(""), &profile_names(engine)))
+}
+fn profile_names(engine: &Engine) -> Vec<String> { crate::tts::list_profiles(&engine.layout).iter().filter_map(|p| p["name"].as_str().map(str::to_string)).collect() }
 
 fn checked(process: &Value) -> R<Value> {
     let name = process["name"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -76,7 +100,8 @@ fn checked(process: &Value) -> R<Value> {
             "cut" if span(step).is_some() => json!(text),
             "cut" => return bad("escribe el tramo así: 1-2,5."),
             "transcribe" => Value::Null,
-            "adapt" => json!(text),
+            "adapt" | "audio" => json!(text),
+            "profile" => json!(text.chars().take(40).collect::<String>()),
             _ => return bad("no se reconoce."),
         };
         let mut out = json!({ "kind": kind, "value": value });
@@ -84,6 +109,7 @@ fn checked(process: &Value) -> R<Value> {
             out["text"] = json!(step["text"].as_str().unwrap_or("").trim().chars().take(5000).collect::<String>());
             out["rate"] = json!(step["rate"].as_f64().or_else(|| step["rate"].as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0).clamp(-50.0, 50.0));
         }
+        if kind == "profile" { out["language"] = json!(step["language"].as_str().filter(|l| named(&LANGUAGES, l).is_some()).unwrap_or("es")); }
         clean.push(out);
     }
     Ok(json!({ "id": process["id"].as_str().filter(|i| !i.is_empty()).map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()), "name": name, "ask": process["ask"] != false, "steps": clean }))
@@ -141,7 +167,7 @@ impl Processes {
 /// Todo lo que necesita la ventana «Procesos».
 pub async fn view(engine: &Engine) -> Value {
     let pairs = |t: &[(&str, &str)]| t.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>();
-    let profiles: Vec<String> = crate::tts::list_profiles(&engine.layout).iter().filter_map(|p| p["name"].as_str().map(str::to_string)).collect();
+    let profiles = profile_names(engine);
     let ready = |id: &str| inventory::engine_ready(&engine.layout, id);
     let mut voices: Vec<String> = engine.voxi.edge_voices(&engine.http).await.into_iter().filter(|v| ["es-", "ca-", "en-"].iter().any(|l| v.starts_with(l))).map(|v| format!("edge|{v}")).collect();
     voices.sort_by_key(|v| (!v.contains("es-ES"), !v.contains("|es-"), v.clone()));
@@ -151,8 +177,8 @@ pub async fn view(engine: &Engine) -> Value {
     if ready("melo") { all.extend(["ES", "EN", "FR", "ZH", "JP", "KR"].iter().map(|v| format!("melo|{v}"))); }
     all.extend(MATXA.iter().flat_map(|(_, v)| v.iter()).map(|v| format!("matxa|{v}")));
     let voices: Vec<Value> = all.iter().map(|v| { let code = v.split_once("edge|").map(|(_, c)| format!(" · {}", c.rsplit_once('-').map_or(c, |x| x.0))).unwrap_or_default(); json!([v, format!("{}{code}", voice_label(v).replace("la voz clonada ", "Voz clonada "))]) }).collect();
-    let list: Vec<Value> = engine.voxi.processes.all().into_iter().map(|mut p| { p["labels"] = json!(steps(&p).iter().map(label).collect::<Vec<_>>()); p["needs_text"] = json!(needs_text(&p)); p["needs_profile"] = json!(needs_profile(&p)); p["needs_audio"] = json!(needs_audio(&p)); p }).collect();
-    json!({ "list": list, "options": { "kinds": pairs(&KINDS), "effects": pairs(&EFFECTS), "formats": pairs(&FORMATS), "voices": voices, "profiles": profiles, "max": MAX_STEPS } })
+    let list: Vec<Value> = engine.voxi.processes.all().into_iter().map(|mut p| { p["labels"] = json!(steps(&p).iter().map(label).collect::<Vec<_>>()); p["needs_text"] = json!(needs_text(&p)); p["needs_profile"] = json!(needs_profile(&p)); p["needs_audio"] = json!(needs_audio(&p)); p["asks_audio"] = json!(steps(&p).iter().any(asks_audio)); p }).collect();
+    json!({ "list": list, "options": { "kinds": pairs(&KINDS), "effects": pairs(&EFFECTS), "formats": pairs(&FORMATS), "voices": voices, "languages": pairs(&LANGUAGES), "profiles": profiles, "max": MAX_STEPS } })
 }
 
 /// Argumentos de voz completos y comprobados (motor instalado, perfil existente).
@@ -174,17 +200,21 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
     let layout = &engine.layout;
     let process = engine.voxi.processes.get(args["process"].as_str().unwrap_or("")).ok_or("Ese proceso ya no existe.")?;
     let steps = steps(&process);
-    let mut audio = args["input_path"].as_str().map(str::to_string).filter(|p| Path::new(p).is_file());
-    if needs_audio(&process) && audio.is_none() { return err("Este proceso trabaja con el audio activo y no hay ninguno abierto. Ábrelo en el Editor de audio."); }
+    let given = args["input_path"].as_str().map(str::to_string).filter(|p| Path::new(p).is_file());
+    let mut audio = given.clone();
+    if needs_audio(&process) && audio.is_none() { return err("Este proceso necesita un audio. Adjúntalo en el chat con 📎 o ábrelo en el Editor de audio."); }
     let mut voices = Vec::new();
     for step in &steps {
         voices.push(if is(step, "generate") { voice_args(engine, step).await? } else { Value::Null });
-        if is(step, "transcribe") || is(step, "adapt") {
+        if let Some(path) = step["value"].as_str().filter(|p| is(step, "audio") && !p.is_empty() && !Path::new(p).is_file()) { return err(format!("No encuentro el audio «{}» que usa este proceso. Elige otro en «Procesos» → «Editar».", voxi_files::file_name(path))); }
+        if ["transcribe", "adapt", "profile"].iter().any(|k| is(step, k)) {
             let state = crate::stt::status(layout);
             if state["whispercpp"]["ready"] != true && state["faster_whisper"]["ready"] != true { return err("Este proceso necesita la transcripción, y no está instalada; se instala en Configuración → Componentes opcionales."); }
         }
     }
-    let last_audio = steps.iter().rposition(|s| !is(s, "transcribe") && !is(s, "adapt"));
+    let last_audio = steps.iter().rposition(|s| !["transcribe", "adapt", "profile", "audio"].iter().any(|k| is(s, k)));
+    // De un MP3 saldría un perfil peor.
+    let final_format = if last_audio.is_some_and(|at| steps[at..].iter().any(|s| is(s, "profile"))) { "wav" } else { "mp3" };
     let (mut notes, mut generation) = (Vec::new(), Value::Null);
     for (i, step) in steps.iter().enumerate() {
         let (id, title) = (format!("process_{i}"), format!("{}/{} · {}", i + 1, steps.len(), label(step)));
@@ -194,8 +224,16 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
             let kind = step["kind"].as_str().unwrap_or("");
             let render = |extra: Value| { let mut a = json!({ "input_path": input, "effect": "none", "name": "proceso", "profile": "wav" }); for (k, v) in extra.as_object().unwrap() { a[k] = v.clone(); } a };
             // Los pasos intermedios van en WAV para no perder calidad; el último queda en MP3 salvo que se convierta.
-            let render = |extra: Value| { let mut a = render(extra); if Some(i) == last_audio { a["profile"] = json!("mp3"); } a };
+            let render = |extra: Value| { let mut a = render(extra); if Some(i) == last_audio { a["profile"] = json!(final_format); } a };
             match kind {
+                "audio" => { let path = step["value"].as_str().filter(|p| !p.is_empty()).map(str::to_string).or(given.clone()).ok_or("falta el audio")?; Ok(json!({ "path": path })) }
+                "profile" => {
+                    let name = match step["value"].as_str().filter(|n| !n.is_empty()).or(args["name"].as_str()) {
+                        Some(name) => voxi_files::free_name(name, &profile_names(engine)),
+                        None => profile_name(engine, &process, given.as_deref(), "").unwrap_or_default(),
+                    };
+                    crate::qwen_profile::from_audio(engine, &json!({ "input_path": input, "name": name, "language": step["language"] })).await
+                }
                 "generate" => {
                     let mut a = voices[i].clone();
                     a["text"] = json!(step["text"].as_str().filter(|t| !t.is_empty()).or(args["text"].as_str()).unwrap_or(""));
@@ -218,13 +256,13 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
         match result {
             Ok(value) => {
                 if is(step, "transcribe") { notes.push(format!("Transcripción: «{}»", value["text"].as_str().unwrap_or("").trim())); }
-                else if is(step, "adapt") { notes.push(crate::qwen_profile::report(&value)); }
+                else if is(step, "adapt") || is(step, "profile") { notes.push(crate::qwen_profile::report(&value)); }
                 else {
                     audio = Some(Voxi::audio_of(&value).ok_or_else(|| format!("El paso {} no ha dejado ningún audio.", i + 1))?);
                     if value["generation"].is_object() { generation = value["generation"].clone(); }
                 }
                 let shown = if Some(i) == last_audio { audio.clone() } else { None };
-                emit(json!({ "type": "tool-end", "name": id, "title": title, "ok": true, "audio": shown.map(|p| json!({ "path": p })), "generation": if is(step, "generate") { generation.clone() } else { Value::Null } }));
+                emit(json!({ "type": "tool-end", "name": id, "title": title, "ok": true, "profiles": is(step, "adapt") || is(step, "profile"), "audio": shown.map(|p| json!({ "path": p })), "generation": if is(step, "generate") { generation.clone() } else { Value::Null } }));
             }
             Err(e) => { emit(json!({ "type": "tool-end", "name": id, "title": title, "ok": false, "error": e })); return err(format!("«{}» se ha parado en el paso {} ({}): {e}", process["name"].as_str().unwrap_or(""), i + 1, label(step))); }
         }
@@ -238,7 +276,8 @@ pub fn report(result: &Value) -> String {
 pub fn summary(process: &Value, args: &Value) -> String {
     let list: Vec<String> = steps(process).iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, label(s))).collect();
     let text = args["text"].as_str().filter(|t| !t.is_empty()).map(|t| format!(" · Texto: «{}»", t.chars().take(120).collect::<String>())).unwrap_or_default();
-    format!("Ejecutar «{}» — {}{text}", process["name"].as_str().unwrap_or(""), list.join(" "))
+    let audio = args["input_path"].as_str().filter(|_| needs_audio(process)).map(|p| format!(" · Audio: {}", voxi_files::file_name(p))).unwrap_or_default();
+    format!("Ejecutar «{}» — {}{text}{audio}", process["name"].as_str().unwrap_or(""), list.join(" "))
 }
 
 /// «Cuando te diga cuña de radio: genera con Álvaro, ponle efecto radio y pásalo a MP3» → nombre y texto de los pasos.
@@ -261,7 +300,11 @@ pub async fn draft(engine: &Engine, said: &str) -> Option<(Value, Vec<String>)> 
     for part in parts {
         let text = plain(&part);
         let mut found = Vec::new();
-        if (has(&text, &["convert", "conviert", "pas", "adapt"]) && mentions(&text.replace("qwen3", "qwen"), "qwen")) && !has(&text, &["gener"]) {
+        if voxi_files::asks_for_profile(&part) {
+            found.push(json!({ "kind": "profile", "value": voxi_files::profile_name(&part).unwrap_or_default(), "language": voxi_files::language(&text) }));
+        } else if mentions(&text, "audio") && has(&text, &["adjunt", "abre", "abrir", "carg"]) || regex::Regex::new(r"^(?:usa|usar|toma|coge|con) (?:el|un|este|mi) (?:audio|archivo)\b").unwrap().is_match(&text) {
+            found.push(json!({ "kind": "audio", "value": "" }));
+        } else if (has(&text, &["convert", "conviert", "pas", "adapt"]) && mentions(&text.replace("qwen3", "qwen"), "qwen")) && !has(&text, &["gener"]) {
             let profile = crate::tts::list_profiles(&engine.layout).iter().filter_map(|p| p["name"].as_str().map(str::to_string)).find(|p| mentions(&text, &plain(p)));
             found.push(json!({ "kind": "adapt", "value": profile.unwrap_or_default() }));
         } else if has(&text, &["transcri"]) || mentions(&text, "a texto") { found.push(json!({ "kind": "transcribe", "value": null })); }
@@ -318,6 +361,11 @@ mod tests {
         assert_eq!((kinds(&d2), unknown), (vec!["volume".to_string(), "convert".into()], vec!["súbelo a la web".to_string()]));
         assert!(draft(&engine, "cuando te diga la de siempre: la voz de Álvaro").await.is_none());
         assert!(draft(&engine, "genera con Elvira: cuando te diga hola, adiós").await.is_none());
+        let (d3, unknown) = draft(&engine, "Cuando te diga voz nueva: usa el audio que adjunte, quita los primeros 2 segundos y crea un perfil de voz en inglés").await.unwrap();
+        assert_eq!((kinds(&d3), unknown.len()), (vec!["audio".to_string(), "trim_start".into(), "profile".into()], 0));
+        assert_eq!(d3["steps"][2]["language"], "en");
+        let (d4, _) = draft(&engine, "crea un proceso llamado a qwen: convierte el perfil Marta a Qwen3").await.unwrap();
+        assert_eq!(kinds(&d4), ["adapt"]);
         assert_eq!(draft(&engine, "crea un proceso").await.unwrap().0["steps"], json!([]));
 
         let store = &engine.voxi.processes;
@@ -346,7 +394,7 @@ mod tests {
         let events: Arc<Mutex<Vec<Value>>> = Default::default();
         let seen = events.clone();
         let emit: Emit = Arc::new(move |v| seen.lock().unwrap().push(v));
-        assert!(run(&engine, &json!({ "process": "p" }), &emit).await.unwrap_err().contains("audio activo"));
+        assert!(run(&engine, &json!({ "process": "p" }), &emit).await.unwrap_err().contains("necesita un audio"));
         let result = run(&engine, &json!({ "process": "p", "input_path": tone }), &emit).await.unwrap();
         let path = result["path"].as_str().unwrap();
         assert!(path.ends_with(".wav") && (audio::duration(&engine.layout, Path::new(path)).await - 2.5).abs() < 0.1, "{path}");
@@ -354,8 +402,21 @@ mod tests {
         let events = events.lock().unwrap();
         assert_eq!(events.iter().filter(|e| e["type"] == "tool-end").count(), 4);
         assert_eq!(events.iter().filter(|e| e["audio"].is_object()).count(), 1, "solo se enseña el resultado final");
-        engine.voxi.processes.save(&json!({ "id": "q", "name": "demasiado corte", "steps": [{ "kind": "trim_start", "value": 9 }] })).unwrap();
         drop(events);
+        // Un audio fijo no necesita ninguno abierto; el que se pide al lanzarlo, sí.
+        let fixed = json!({ "id": "f", "name": "careta fija", "steps": [{ "kind": "audio", "value": tone }, { "kind": "trim_start", "value": 1 }] });
+        engine.voxi.processes.save(&fixed).unwrap();
+        assert!(!needs_audio(&fixed));
+        assert!(run(&engine, &json!({ "process": "f" }), &emit).await.unwrap()["path"].as_str().unwrap().ends_with(".mp3"));
+        engine.voxi.processes.save(&json!({ "id": "f", "name": "careta fija", "steps": [{ "kind": "audio", "value": "/no/esta.wav" }] })).unwrap();
+        assert!(run(&engine, &json!({ "process": "f" }), &emit).await.unwrap_err().contains("esta.wav"));
+        let asked = json!({ "id": "a", "name": "voz nueva", "steps": [{ "kind": "generate", "value": "edge|x", "text": "hola" }, { "kind": "audio", "value": "" }, { "kind": "profile", "value": "" }] });
+        engine.voxi.processes.save(&asked).unwrap();
+        assert!(needs_audio(&asked));
+        assert_eq!(profile_name(&engine, &asked, Some("/x/ana_01.wav"), "").as_deref(), Some("Ana 01"));
+        assert_eq!(profile_name(&engine, &asked, Some("/x/ana_01.wav"), "Leo").as_deref(), Some("Leo"));
+        assert_eq!(profile_name(&engine, &fixed, None, ""), None);
+        engine.voxi.processes.save(&json!({ "id": "q", "name": "demasiado corte", "steps": [{ "kind": "trim_start", "value": 9 }] })).unwrap();
         assert!(run(&engine, &json!({ "process": "q", "input_path": tone }), &emit).await.unwrap_err().contains("paso 1"));
     }
 }

@@ -96,9 +96,12 @@ pub fn name_from_file(path: &str, taken: &[String]) -> String {
     let base = stem(path).replace(['_', '-', '.'], " ").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(36).collect::<String>();
     let mut letters = base.trim().chars();
     let base = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_else(|| "Voz nueva".into());
+    free_name(&base, taken)
+}
+/// El nombre tal cual o, si ya hay un perfil que se llame así, con un número detrás.
+pub fn free_name(name: &str, taken: &[String]) -> String {
     let free = |n: &String| !taken.iter().any(|t| plain(t) == plain(n));
-    if free(&base) { return base; }
-    (2..).map(|i| format!("{base} {i}")).find(free).unwrap()
+    std::iter::once(name.to_string()).chain((2..).map(|i| format!("{name} {i}"))).find(free).unwrap()
 }
 
 /// Idioma en que se habla en la muestra, si se dice.

@@ -103,7 +103,7 @@
     if (data.audio) audioCard(data.audio, data.title);
     if (data.ok && (data.profiles || ['voice_adapt_profile_to_qwen', 'voice_profile_from_audio'].includes(data.name))) refreshCloneProfiles();
     // Las voces que genera Voxi también aparecen en el panel «Última locución».
-    if (data.ok && data.generation && window.showGenerationReport) window.showGenerationReport({ state: 'success', engine: data.generation.engine, voice: data.generation.voice, backend: data.generation.backend, seconds: data.generation.elapsed_seconds });
+    if (data.ok && data.generation && window.showGenerationReport) window.showGenerationReport({ state: 'success', engine: data.generation.engine, voice: data.generation.voice, backend: data.generation.backend, seconds: data.generation.elapsed_seconds, note: data.generation.note });
     setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado', { settle: data.ok ? 1600 : 0 });
     scroll();
   }

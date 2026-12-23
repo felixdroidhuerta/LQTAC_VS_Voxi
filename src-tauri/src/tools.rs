@@ -101,7 +101,7 @@ async fn finalize(engine: &Engine, result: Value, args: &Value, kind: &str) -> R
     out["manifest_path"] = json!(manifest_path.to_string_lossy());
     // Datos del panel «Última locución»: motor real, dónde se ejecutó y cuánto tardó.
     if result["elapsed_seconds"].is_number() {
-        out["generation"] = json!({ "engine": result["engine_label"], "voice": result["voice"], "backend": result["backend"], "elapsed_seconds": result["elapsed_seconds"] });
+        out["generation"] = json!({ "engine": result["engine_label"], "voice": result["voice"], "backend": result["backend"], "elapsed_seconds": result["elapsed_seconds"], "note": result["note"] });
     }
     Ok(out)
 }
@@ -113,6 +113,7 @@ pub async fn generate(engine: &Engine, args: &Value, kind: &str) -> R<Value> {
     payload["text"] = json!(text);
     payload["name"] = json!(safe_name(args["name"].as_str().unwrap_or(kind), kind));
     for (key, unit) in [("rate", "%"), ("pitch", "Hz"), ("volume", "%")] { payload[key] = json!(signed(&args[key], unit)); }
+    if which == "qwen" || (which == "clone" && args["clone_engine"].as_str().unwrap_or("qwen") == "qwen") { engine.voxi.make_room(true).await; }
     let result = if which == "clone" {
         payload["engine"] = json!(args["clone_engine"].as_str().unwrap_or("qwen"));
         tts::clone_generate(&engine.layout, &payload).await?

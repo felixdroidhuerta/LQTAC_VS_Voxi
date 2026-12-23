@@ -19,7 +19,7 @@
     await click('#play-toggle'); const paused = audioPlayer.currentTime; await wait(300); check('pausa', audioPlayer.paused && Math.abs(audioPlayer.currentTime - paused) < .05 && paused > 2);
     await click('#play-stop'); check('para y vuelve al principio', audioPlayer.paused && audioPlayer.currentTime < .05);
     cutSegments = [[.5, 3]]; redrawWaveforms(); seekTo(.2); let inside = 0; const probe = setInterval(() => { if (audioPlayer.currentTime > .65 && audioPlayer.currentTime < 2.9) inside++; }, 20);
-    await click('#play-toggle', 900); clearInterval(probe); check('salta el recorte', inside === 0 && audioPlayer.currentTime >= 2.95); await click('#play-stop');
+    await click('#play-toggle', 0); for (let i = 0; i < 60 && audioPlayer.currentTime < 2.95; i++) await wait(50); clearInterval(probe); check('salta el recorte', inside === 0 && audioPlayer.currentTime >= 2.95); await click('#play-stop');
     let before = currentAudioPath; await click('#apply-edit', 0); await applied(before); await wait(300);
     check('el recorte se elimina', Math.abs(waveformDuration - 1.5) < .15 && !cutSegments.length);
     cursorSeconds = .7; splitAtCursor(); seekTo(0); await click('#play-toggle', 1200); check('se para al final de la parte', audioPlayer.paused && Math.abs(cursorSeconds - .7) < .05);

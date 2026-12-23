@@ -29,6 +29,8 @@ Desinstalar un componente borra solo sus archivos: tus proyectos, audios y perfi
 - Para crear un perfil, usa un WAV de **3 a 12 segundos** y escribe la transcripción exacta de ese fragmento. Al guardarlo, VS Voxi prepara una copia de la muestra en mono a 24 kHz para Qwen3 Base. Si la muestra es más larga, el perfil se guarda solo para OpenVoice V2 y te lo avisa.
 - Los perfiles creados antes de este cambio siguen funcionando si su muestra dura de 3 a 12 segundos; si no, vuelve a guardarlos con un fragmento más corto.
 - OpenVoice V2 sigue disponible en el Clonador y se ejecuta con PyTorch.
+- Qwen3 Base llega a ocupar unos 5 GB de memoria. La primera vez que se usa un perfil se guarda su voz ya analizada junto a la muestra (`…_Qwen_OpenVINO_12s.npz`), lo que ahorra más de 1 GB en las siguientes. Si quedan menos de 6 GB libres, la IA de Voxi se cierra antes de generar y vuelve a cargarse sola al hablar con ella. El panel avisa si faltaba memoria.
+- El script de Qwen va dentro del programa y se copia a `data/engine`; mejorarlo no obliga a descargar otra vez el componente.
 - El panel **Última locución** del menú lateral muestra el resultado de la última generación de voz, también las que hace Voxi: estado, motor, voz (o perfil clonado), ejecución (por ejemplo «OpenVINO · CPU», «PyTorch · CPU» o «En línea · Microsoft Edge») y el tiempo que ha tardado. Mientras genera, el tiempo avanza segundo a segundo.
 
 ## Voxi, el asistente

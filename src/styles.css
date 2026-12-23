@@ -287,6 +287,7 @@ select:focus, textarea:focus, input:focus { border-color: var(--purple-2); box-s
 .generation-report[data-state="running"] > strong { color: var(--gold-2); }
 .generation-report dl { display: grid; gap: 6px; margin: 0; }
 .generation-report dt { color: var(--muted); font-size: 11px; }
+.generation-report small { display: block; margin-top: 3px; color: var(--muted); font-size: 10.5px; line-height: 1.35; }
 .generation-report dd { margin: 1px 0 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .components-panel { margin-top: 18px; padding-top: 18px; border-top: 1px solid rgba(132, 108, 186, .22); }
 .components-note { margin: -8px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.5; }

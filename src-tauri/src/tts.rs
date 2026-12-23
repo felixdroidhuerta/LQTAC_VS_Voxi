@@ -288,6 +288,32 @@ pub fn qwen_customvoice_model(layout: &Layout) -> PathBuf {
 fn missing_qwen_model() -> String {
     "El componente «Qwen3 TTS y clonación» no tiene los modelos de OpenVINO. Reinstálalo en Configuración → Componentes.".into()
 }
+/// El script de Qwen va con el programa: así una mejora no obliga a volver a descargar el componente (2,7 GB).
+fn qwen_script(layout: &Layout) -> R<PathBuf> {
+    const SCRIPT: &str = include_str!("../../engine-src/qwen/qwen_local_generate.py");
+    let path = layout.data_root.join("engine").join("qwen_local_generate.py");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(SCRIPT) {
+        std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(&path, SCRIPT)).map_err(|e| format!("No se pudo preparar el motor Qwen3: {e}"))?;
+    }
+    Ok(path)
+}
+
+/// Memoria libre (GB) con la que Qwen3 trabaja sin apuros: llega a ocupar unos 5.
+pub const QWEN_MEMORY: f64 = 6.0;
+
+/// Ejecuta el script de Qwen y explica el tiempo que ha tardado: cuánto fue cargar y si faltaba memoria.
+async fn run_qwen(layout: &Layout, python: &Path, args: Vec<String>, label: &str) -> R<(String, String)> {
+    let free = crate::util::free_memory_gb();
+    let stdout = run_local(layout, python, args, label).await?;
+    Ok((qwen_note(&stdout, free), stdout))
+}
+fn qwen_note(stdout: &str, free: Option<f64>) -> String {
+    let decimal = |n: f64| format!("{n:.1}").replace('.', ",");
+    let load = stdout.lines().find_map(|l| l.trim().strip_prefix("LQTAC_LOAD_SECONDS=")?.parse::<f64>().ok()).map(|s| format!("Cargar el motor: {} s.", decimal(s)));
+    let memory = free.filter(|f| *f < QWEN_MEMORY - 1.0).map(|f| format!("Había poca memoria libre ({} GB) y eso lo hace más lento: cierra otros programas.", decimal(f)));
+    [load, memory].into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
 fn need(layout: &Layout, venv: &str, script: &str, component: &str) -> R<(PathBuf, PathBuf)> {
     let python = layout.venv_python(venv);
     let script = layout.engine_script(script);
@@ -303,7 +329,8 @@ pub async fn local_generate(layout: &Layout, engine: &str, msg: &Value) -> R<Val
     let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| engine.into()), ".wav");
     let (python, script, args) = match engine {
         "qwen" => {
-            let (p, sc) = need(layout, ".venv_qwen", "qwen_local_generate.py", "Qwen3 TTS y clonación")?;
+            let (p, _) = need(layout, ".venv_qwen", "qwen_local_generate.py", "Qwen3 TTS y clonación")?;
+            let sc = qwen_script(layout)?;
             // Voces predefinidas también con OpenVINO en CPU, sin PyTorch.
             let model = qwen_customvoice_model(layout);
             if !model.join("openvino_talker_model.xml").is_file() { return err(missing_qwen_model()); }
@@ -320,11 +347,11 @@ pub async fn local_generate(layout: &Layout, engine: &str, msg: &Value) -> R<Val
         _ => return err("Motor de voz no válido."),
     };
     let _ = script;
-    let stdout = run_local(layout, &python, args, engine).await?;
+    let (note, stdout) = if engine == "qwen" { run_qwen(layout, &python, args, engine).await? } else { (String::new(), run_local(layout, &python, args, engine).await?) };
     if file_size(&output) == 0 { return err(format!("{engine} terminó sin generar audio.")); }
     let output = audio::adjust(layout, output, msg, &format!("{engine}_adjusted")).await?;
     let voice = s(msg, "voice").unwrap_or_else(|| if engine == "qwen" { "serena".into() } else { "ES".into() });
-    Ok(json!({ "path": path_str(&output), "voice": voice, "engine": engine, "bytes": file_size(&output), "backend": backend_line(&stdout).unwrap_or_else(|| "PyTorch".into()) }))
+    Ok(json!({ "path": path_str(&output), "voice": voice, "engine": engine, "bytes": file_size(&output), "backend": backend_line(&stdout).unwrap_or_else(|| "PyTorch".into()), "note": note }))
 }
 
 /// Nombre del motor y dónde se ejecuta, para el panel «Última locución».
@@ -446,13 +473,15 @@ pub async fn clone_generate(layout: &Layout, msg: &Value) -> R<Value> {
     let text = speakable(&text, &language);
     let engine = s(msg, "engine").unwrap_or_else(|| "qwen".into()).to_lowercase();
     let temp = output_file(&layout.outputs, "clone_source", ".wav");
+    let mut note = String::new();
     let (engine_id, stdout) = if engine == "openvoice" || engine == "openvoice_v2" {
         let (python, script) = need(layout, ".venv_melo", "openvoice_local_generate.py", "MeloTTS y OpenVoice V2")?;
         let speed = (1.0 + audio::parse_percent(msg, "rate") / 100.0).clamp(0.5, 2.0);
         ("openvoice", run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), language, "--ref-audio".into(), path_str(&sample), "--checkpoints".into(), path_str(&layout.engine_root.join("runtime").join("openvoice").join("checkpoints_v2")), "--speed".into(), format!("{speed}")], "OpenVoice").await?)
     } else {
         // Qwen3 Base clona siempre con OpenVINO en CPU, nunca con PyTorch.
-        let (python, script) = need(layout, ".venv_qwen", "qwen_local_generate.py", "Qwen3 TTS y clonación")?;
+        let (python, _) = need(layout, ".venv_qwen", "qwen_local_generate.py", "Qwen3 TTS y clonación")?;
+        let script = qwen_script(layout)?;
         let model = qwen_openvino_model(layout);
         if !model.join("openvino_talker_model.xml").is_file() { return err(missing_qwen_model()); }
         // La copia a 24 kHz del perfil; los perfiles antiguos usan la muestra original.
@@ -465,16 +494,20 @@ pub async fn clone_generate(layout: &Layout, msg: &Value) -> R<Value> {
         // Mono a 24 kHz, como lo espera OpenVINO (los perfiles antiguos guardan la muestra original).
         let prepared = output_file(&layout.outputs, "clone_reference", ".wav");
         audio::ffmpeg_run(layout, vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(), "-i".into(), path_str(&reference_audio), "-ac".into(), "1".into(), "-ar".into(), "24000".into(), "-c:a".into(), "pcm_s16le".into(), path_str(&prepared)], 120, "preparar la muestra").await?;
+        // La voz ya analizada se guarda junto a la muestra; si la muestra cambia, el script la repite.
+        let voice_cache = reference_audio.with_extension("npz");
         let reference_audio = prepared;
         let names = [("es", "Spanish"), ("en", "English"), ("fr", "French"), ("it", "Italian"), ("de", "German"), ("pt", "Portuguese"), ("zh", "Chinese"), ("ja", "Japanese"), ("ko", "Korean"), ("ru", "Russian")];
         let lang = names.iter().find(|(k, _)| *k == language).map(|(_, v)| *v).unwrap_or("Spanish");
-        ("qwen3_base", run_local(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), lang.into(), "--model".into(), "Qwen/Qwen3-TTS-12Hz-0.6B-Base".into(), "--ref-audio".into(), path_str(&reference_audio), "--ref-text".into(), reference, "--backend".into(), "openvino-cpu".into(), "--ov-model-dir".into(), path_str(&model)], "Qwen3 Base").await?)
+        let (detail, stdout) = run_qwen(layout, &python, vec![path_str(&script), "--text".into(), text, "--output".into(), path_str(&temp), "--language".into(), lang.into(), "--model".into(), "Qwen/Qwen3-TTS-12Hz-0.6B-Base".into(), "--ref-audio".into(), path_str(&reference_audio), "--ref-text".into(), reference, "--backend".into(), "openvino-cpu".into(), "--ov-model-dir".into(), path_str(&model), "--voice-cache".into(), path_str(&voice_cache)], "Qwen3 Base").await?;
+        note = detail;
+        ("qwen3_base", stdout)
     };
     if !temp.exists() { return err("El motor de clonación no generó el WAV esperado."); }
     let rendered = audio::render(layout, &json!({ "input_path": path_str(&temp), "volume": audio::parse_percent(msg, "volume"), "effect": "none", "name": "clone_render" })).await?;
     let _ = std::fs::remove_file(&temp);
     for leftover in std::fs::read_dir(&layout.outputs).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("clone_reference")) { let _ = std::fs::remove_file(leftover.path()); }
-    let result = json!({ "path": rendered["path"], "bytes": rendered["bytes"], "profile": profile_name, "engine": engine, "backend": backend_line(&stdout) });
+    let result = json!({ "path": rendered["path"], "bytes": rendered["bytes"], "profile": profile_name, "engine": engine, "backend": backend_line(&stdout), "note": note });
     let result = report(result, engine_id, Some(profile_name.clone()), started);
     Ok(result)
 }
@@ -569,6 +602,8 @@ mod backend_tests {
         let trace = "Traceback (most recent call last):\n  File \"x.py\", line 3\nRuntimeError: Falta el modelo Qwen3 Base exportado a OpenVINO en C:/m\n";
         assert_eq!(python_error(trace), "Falta el modelo Qwen3 Base exportado a OpenVINO en C:/m");
         assert_eq!(python_error("algo raro"), "algo raro");
+        assert_eq!(qwen_note("LQTAC_LOAD_SECONDS=41.27\nOK", Some(12.0)), "Cargar el motor: 41,3 s.");
+        assert!(qwen_note("OK", Some(2.14)).starts_with("Había poca memoria libre (2,1 GB)"));
         assert_eq!(engine_info("qwen3_base"), ("Qwen3 Base", "OpenVINO · CPU"));
     }
 }

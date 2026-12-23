@@ -160,6 +160,16 @@ impl Voxi {
         if let Some(mut c) = s.child.take() { let _ = c.start_kill(); }
     }
 
+    /// Qwen3 necesita unos 5 GB. Si no los hay, se cierra la IA de Voxi, que vuelve a cargarse sola al hablar con ella.
+    /// `own`: lo pide la propia Voxi, que en ese momento no está usando su IA.
+    pub async fn make_room(&self, own: bool) {
+        let busy = self.busy.load(Ordering::SeqCst) && !own;
+        let running = { let s = self.server.lock().unwrap(); s.state == "ready" && s.child.is_some() };
+        if busy || !running || crate::util::free_memory_gb().is_none_or(|free| free >= crate::tts::QWEN_MEMORY) { return; }
+        self.stop();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
     pub async fn shutdown(&self) {
         for (_, c) in self.external.lock().await.drain() { c.close().await; }
         self.stop();
@@ -359,6 +369,8 @@ impl Voxi {
     /// Lo instalado y los perfiles van siempre en las instrucciones: el modelo pequeño no suele consultarlos por su
     /// cuenta y respondía de memoria. Lo aprendido va con el último mensaje, para no volver a leer todo al cambiar.
     async fn complete(&self, engine: &Arc<Engine>, toolset: &Toolset, must_act: bool) -> R<Value> {
+        // Puede haberse cerrado para dejar memoria a Qwen3.
+        self.start(&engine.http).await?;
         let mut messages = vec![json!({ "role": "system", "content": format!("{SYSTEM_PROMPT}\n\n{}", crate::inventory::describe(&crate::inventory::collect(engine))) })];
         messages.extend(self.messages.lock().unwrap().iter().cloned());
         let learned = { let said = self.turn.lock().unwrap().0.clone(); self.memory.instructions() + &self.memory.similar(&said) };

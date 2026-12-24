@@ -151,6 +151,12 @@ impl Memory {
         out
     }
 
+    /// Alguna nota habla de lo mismo que la petición: puede cambiar lo que significa.
+    pub fn about(&self, said: &str) -> bool {
+        let new = words(said);
+        self.enabled() && self.data.lock().unwrap()["notes"].as_array().unwrap().iter().any(|n| !words(n["text"].as_str().unwrap_or("")).is_disjoint(&new))
+    }
+
     /// Peticiones parecidas que ya aprobó, para añadirlas a su mensaje.
     pub fn similar(&self, said: &str) -> String {
         if !self.enabled() { return String::new(); }

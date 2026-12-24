@@ -245,6 +245,7 @@ pub fn spoken_cut(raw: &str, duration: f64) -> Option<[f64; 2]> {
     let time = r"(\d+(?:[.,:]\d+)?)";
     if let Some(c) = find(&format!(r"primer[oa]?s?\s+{time}")) { return n(&c[1]).map(|b| [0.0, b]); }
     if let Some(c) = find(&format!(r"ultim[oa]s?\s+{time}")) { return n(&c[1]).map(|b| [(duration - b).max(0.0), duration]); }
+    if let Some(c) = find(&format!(r"{time}\s*(?:s|segundos?)?\s+del\s+(principio|final)")) { let n = n(&c[1])?; return Some(if &c[2] == "principio" { [0.0, n] } else { [(duration - n).max(0.0), duration] }); }
     let c = find(&format!(r"(?:del?|desde|entre)\s+(?:el\s+|los?\s+)?(?:segundos?\s+|minutos?\s+)?{time}\s*(?:s|segundos?)?\s*(?:al?|hasta|y)\s+(?:el\s+)?(?:segundos?\s+|minutos?\s+)?{time}"))?;
     let (a, b) = (n(&c[1])?, n(&c[2])?);
     (b > a).then_some([a, b])
@@ -258,7 +259,7 @@ pub fn format(value: &str, said: &str) -> Option<String> {
     let from = |text: &str| -> Option<&'static str> {
         let t = plain(&text.to_lowercase().replace("khz", " khz "));
         let rate = |r: &str| mentions(&t, r);
-        let kind = ["asterisk", "ulaw", "alaw", "sln", "sln16", "mp3", "wav"].into_iter().find(|k| mentions(&t, k))?;
+        let kind = ["ulaw", "alaw", "sln", "sln16", "asterisk", "mp3", "wav"].into_iter().find(|k| mentions(&t, k))?;
         Some(match kind {
             "asterisk" => "asterisk_pack", "ulaw" => "ulaw_8k", "alaw" => "alaw_8k", "sln" | "sln16" => if rate("16") || kind == "sln16" { "sln16" } else { "sln_8k" },
             "mp3" => if rate("48") { "mp3_48k" } else if rate("8") { "mp3_8k" } else { "mp3" },

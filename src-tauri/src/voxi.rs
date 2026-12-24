@@ -62,6 +62,8 @@ struct Call {
     args: Option<Value>,
     /// Parte de una misma petición para varios adjuntos: se pide permiso una vez.
     batch: bool,
+    /// La ha entendido el programa con el vocabulario: también cuenta el resultado, sin usar el modelo.
+    direct: bool,
 }
 struct Paused { id: String, calls: Vec<Call>, index: usize, rounds: usize, toolset: Arc<Toolset> }
 
@@ -305,6 +307,7 @@ impl Voxi {
     fn read_calls(message: &Value) -> (String, Vec<Call>) {
         let think = regex::Regex::new(r"(?s)<think>.*?</think>").unwrap();
         let tagged = regex::Regex::new(r"(?s)<tool_call>\s*(.*?)\s*</tool_call>").unwrap();
+        let named = regex::Regex::new(r"(?s)^`*(voice_[a-z_]+)`*[\s:(]*(\{.*\})[\s)`]*$").unwrap();
         let mut content = think.replace_all(message["content"].as_str().unwrap_or(""), "").trim().to_string();
         let mut raw: Vec<(String, String, Value)> = message["tool_calls"].as_array().map(|l| l.iter().map(|c| (c["id"].as_str().map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()), c["function"]["name"].as_str().unwrap_or("").to_string(), c["function"]["arguments"].clone())).collect()).unwrap_or_default();
         if raw.is_empty() {
@@ -312,15 +315,19 @@ impl Voxi {
                 if let Ok(data) = serde_json::from_str::<Value>(&cap[1]) { raw.push((uuid::Uuid::new_v4().to_string(), data["name"].as_str().unwrap_or("").to_string(), data["arguments"].clone())); }
             }
             if !raw.is_empty() { content = tagged.replace_all(&content, "").trim().to_string(); }
-            // A veces escribe la llamada como texto, sin las etiquetas.
+            // A veces escribe la llamada como texto, sin las etiquetas o con el nombre delante: «voice_transcribe {…}».
             else if let Some(data) = serde_json::from_str::<Value>(content.trim_matches('`').trim_start_matches("json").trim()).ok().filter(|d| d["name"].is_string() && d["arguments"].is_object()) {
                 raw.push((uuid::Uuid::new_v4().to_string(), data["name"].as_str().unwrap().to_string(), data["arguments"].clone()));
+                content.clear();
+            }
+            else if let Some((name, args)) = named.captures(&content).and_then(|c| Some((c[1].to_string(), serde_json::from_str::<Value>(&c[2]).ok()?))) {
+                raw.push((uuid::Uuid::new_v4().to_string(), name, args));
                 content.clear();
             }
         }
         let calls = raw.into_iter().take(4).map(|(id, name, args)| {
             let args = match args { Value::String(s) => serde_json::from_str::<Value>(if s.is_empty() { "{}" } else { &s }).ok(), other => Some(other) }.filter(Value::is_object);
-            Call { id, name, args, batch: false }
+            Call { id, name, args, batch: false, direct: false }
         }).collect();
         (content, calls)
     }
@@ -329,6 +336,17 @@ impl Voxi {
     fn without_ids(text: &str) -> String {
         let ids = regex::Regex::new(r"\s*\((?:engine\s+)?(?:edge|azure|qwen|melo|matxa|whispercpp|fasterwhisper|openvoice)\)").unwrap();
         ids.replace_all(text, "").replace("ESTE EQUIPO", "Este equipo").trim().to_string()
+    }
+
+    /// Lo que se cuenta al terminar una petición que no ha pasado por el modelo.
+    fn done(name: &str, result: &Value) -> String {
+        match name {
+            "voice_transcribe" => format!("Esto es lo que se oye: «{}»", result["text"].as_str().unwrap_or("").trim()),
+            "voice_split_audio" => "Listo, ya tienes las partes.".into(),
+            "voice_convert_audio" => "Listo, ya está convertido.".into(),
+            "voice_generate_audition" => "Listo, ya tienes la locución.".into(),
+            _ => "Listo, ya tienes el audio nuevo.".into(),
+        }
     }
 
     fn trim_history(messages: &mut Vec<Value>) {
@@ -373,7 +391,7 @@ impl Voxi {
         self.start(&engine.http).await?;
         let mut messages = vec![json!({ "role": "system", "content": format!("{SYSTEM_PROMPT}\n\n{}", crate::inventory::describe(&crate::inventory::collect(engine))) })];
         messages.extend(self.messages.lock().unwrap().iter().cloned());
-        let learned = { let said = self.turn.lock().unwrap().0.clone(); self.memory.instructions() + &self.memory.similar(&said) };
+        let learned = { let said = self.turn.lock().unwrap().0.clone(); self.memory.instructions() + &self.memory.similar(&said) + &crate::voxi_guide::help(&said) };
         if let Some(last) = messages.iter_mut().rev().find(|m| m["role"] == "user") { last["content"] = json!(format!("{}{learned}", last["content"].as_str().unwrap_or(""))); }
         let tools: Vec<Value> = toolset.list.iter().filter(|t| t.name != PROCESS).map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.parameters } })).collect();
         let body = json!({ "messages": messages, "tools": tools, "tool_choice": if must_act { "required" } else { "auto" }, "temperature": 0.3, "max_tokens": 700, "cache_prompt": true, "chat_template_kwargs": { "enable_thinking": false } });
@@ -410,11 +428,12 @@ impl Voxi {
                         if !tool.read_only && tool.external.is_none() && tool.name != PROFILE { self.memory.learn(&self.turn.lock().unwrap().0, &tool.name, args); }
                         emit(json!({ "type": "tool-end", "name": tool.name, "title": title, "ok": true, "audio": audio.map(|p| json!({ "path": p })), "generation": value.get("generation").cloned().unwrap_or(Value::Null) }));
                         if tool.name == ADAPT || tool.name == PROFILE { reply = Some(crate::qwen_profile::report(&value)); }
+                        else if call.direct && !call.batch { reply = Some(Self::done(&tool.name, &value)); }
                         // Con varios archivos el resultado se cuenta aquí: las transcripciones juntas no caben en el modelo.
                         else if call.batch { reply = Some(if tool.name == "voice_transcribe" { format!("{file}: «{}»", value["text"].as_str().unwrap_or("").trim()) } else { format!("{file}: hecho.") }); }
                         Self::summarize(&tool.name, &value)
                     }
-                    Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": title, "ok": false, "error": e })); if tool.name == ADAPT || tool.name == PROFILE { reply = Some(e.clone()); } else if call.batch { reply = Some(format!("{file}: {e}")); } format!("Error: {e}") }
+                    Err(e) => { emit(json!({ "type": "tool-end", "name": tool.name, "title": title, "ok": false, "error": e })); if tool.name == ADAPT || tool.name == PROFILE || (call.direct && !call.batch) { reply = Some(e.clone()); } else if call.batch { reply = Some(format!("{file}: {e}")); } format!("Error: {e}") }
                 }
             }
         };
@@ -498,7 +517,7 @@ impl Voxi {
             let mut args = calls[0].args.clone().unwrap();
             args.as_object_mut().unwrap().remove("name");
             args["input_path"] = json!(path);
-            Call { id: uuid::Uuid::new_v4().to_string(), name: calls[0].name.clone(), args: Some(args), batch: true }
+            Call { id: uuid::Uuid::new_v4().to_string(), name: calls[0].name.clone(), args: Some(args), batch: true, direct: false }
         }).collect()
     }
 
@@ -575,16 +594,29 @@ impl Voxi {
         }
         // Qué hay instalado se contesta con los datos, sin que el modelo pueda equivocarse.
         if let Some(reply) = crate::inventory::answer(&crate::inventory::collect(engine), &text) { return Ok(self.answer_directly(&text, &reply)); }
+        // Con las palabras del vocabulario. Si se entiende entera, se resuelve aquí; si no, decide el modelo.
+        let text = if process_args.is_none() && !new_profile && !crate::voxi_args::asks_to_adapt(&text) { crate::voxi_guide::interpret(&text, &crate::voxi_guide::own(&self.data)) } else { text };
+        self.turn.lock().unwrap().0 = text.clone();
+        let mut understood = None;
+        if process_args.is_none() && !new_profile && !crate::voxi_args::asks_to_adapt(&text) && !self.memory.about(&text) {
+            match crate::voxi_guide::direct(engine, &text, &files).await {
+                Some(crate::voxi_guide::Direct::Say(reply)) => return Ok(self.answer_directly(&text, &reply)),
+                Some(crate::voxi_guide::Direct::Call(name, args)) => understood = Some((name, args)),
+                None => {}
+            }
+        }
         let emit2 = emit.clone();
-        let needs_model = process_args.is_none() && !new_profile;
+        let needs_model = process_args.is_none() && !new_profile && understood.is_none();
         self.guarded(engine, &emit, needs_model, async move {
             let toolset = self.tools().await;
             self.messages.lock().unwrap().push(json!({ "role": "user", "content": clip(&text, 1500) + &line }));
             // Convertir un perfil a Qwen3 es un encargo inequívoco: va directo a su herramienta.
             let mut calls = Vec::new();
             let direct = process_args.map(|a| (PROCESS, a)).or_else(|| new_profile.then(|| (PROFILE, json!({})))).or_else(|| crate::voxi_args::asks_to_adapt(&text).then(|| (ADAPT, json!({}))));
+            let by_words = understood.is_some();
+            let direct = direct.or(understood);
             if let Some((name, args)) = direct {
-                calls = self.for_each_file(vec![Call { id: uuid::Uuid::new_v4().to_string(), name: name.into(), args: Some(args), batch: false }]);
+                calls = self.for_each_file(vec![Call { id: uuid::Uuid::new_v4().to_string(), name: name.into(), args: Some(args), batch: false, direct: by_words }]);
                 self.messages.lock().unwrap().push(json!({ "role": "assistant", "content": "", "tool_calls": calls.iter().map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.args.as_ref().unwrap().to_string() } })).collect::<Vec<_>>() }));
             }
             let mut result = self.proceed(engine, toolset.clone(), calls, 0, 0, Vec::new(), &emit2).await?;
@@ -599,7 +631,7 @@ impl Voxi {
         let approve = payload["approve"] == true;
         let remember = payload["remember"] == true;
         let emit2 = emit.clone();
-        let needs_model = payload["approve"] == true && ![PROCESS, PROFILE].contains(&paused.calls[paused.index].name.as_str());
+        let needs_model = payload["approve"] == true && !paused.calls[paused.index].direct && ![PROCESS, PROFILE].contains(&paused.calls[paused.index].name.as_str());
         self.guarded(engine, &emit, needs_model, async move {
             let mut call = paused.calls[paused.index].clone();
             let tool = paused.toolset.get(&call.name).cloned().unwrap();

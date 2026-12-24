@@ -39,6 +39,9 @@ async fn voxi_con_permisos_y_mcp_externo() {
     assert_eq!(voxi.status()["installed"], true);
 
     let r = voxi.send(&engine, &json!({ "text": "¿cuánto dura?", "context": { "audioPath": tone_s } }), emit.clone()).await.unwrap();
+    assert_eq!(r["reply"], "«voz.wav» dura 2 segundos.");
+    assert!(requests.lock().unwrap().is_empty(), "las consultas claras no usan el modelo");
+    let r = voxi.send(&engine, &json!({ "text": "analiza este audio", "context": { "audioPath": tone_s } }), emit.clone()).await.unwrap();
     assert_eq!(r["reply"], "Dura 2 segundos.");
     let first = requests.lock().unwrap()[0].clone();
     assert!(first["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("CONTEXTO: audio activo ="));

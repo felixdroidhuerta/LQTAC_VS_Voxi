@@ -1,0 +1,270 @@
+//! Las dos guías de Voxi, que se editan como texto en `src-tauri/guia/`:
+//!  - `VOCABULARIO.md` traduce las expresiones de la gente a las palabras del programa antes de entender la petición.
+//!  - `HERRAMIENTAS.md` describe las herramientas; con cada petición, el modelo recibe solo los apartados que le hacen falta.
+//! La persona añade sus expresiones en `data/voxi/VOCABULARIO.md`, que se lee en cada petición, y ahí mismo tiene un
+//! `HERRAMIENTAS.md` que el programa escribe al arrancar con todo lo que hay.
+//! Si después de traducirla se entiende la petición entera, `direct` la resuelve sin usar el modelo.
+use crate::engine::Engine;
+use crate::tts::{self, MATXA, QWEN_SPEAKERS};
+use crate::voxi_args::{self, has, mentions, plain};
+use crate::voxi_files::{self, Files};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::OnceLock;
+
+const VOCABULARY: &str = include_str!("../guia/VOCABULARIO.md");
+const MANUAL: &str = include_str!("../guia/HERRAMIENTAS.md");
+const MAX_SECTIONS: usize = 2;
+const NUMBERS: [(&str, &str); 24] = [("dos", "2"), ("tres", "3"), ("cuatro", "4"), ("cinco", "5"), ("seis", "6"), ("siete", "7"), ("ocho", "8"), ("nueve", "9"), ("diez", "10"), ("once", "11"), ("doce", "12"), ("trece", "13"), ("catorce", "14"), ("quince", "15"), ("dieciseis", "16"), ("veinte", "20"), ("veinticinco", "25"), ("treinta", "30"), ("cuarenta", "40"), ("cincuenta", "50"), ("sesenta", "60"), ("setenta", "70"), ("ochenta", "80"), ("noventa", "90")];
+
+pub struct Entry { from: Vec<String>, to: String, needs_text: bool }
+/// Expresiones (en palabras normalizadas) y lo que significan, de la más larga a la más corta.
+fn vocabulary() -> &'static Vec<Entry> {
+    static LIST: OnceLock<Vec<Entry>> = OnceLock::new();
+    LIST.get_or_init(|| entries(VOCABULARY))
+}
+fn entries(text: &str) -> Vec<Entry> {
+    let mut list: Vec<Entry> = text.split("\n## ").flat_map(|section| {
+        let needs_text = section.starts_with("Generar voz");
+        section.lines().filter_map(|l| l.trim().strip_prefix("- ")?.split_once('→').or_else(|| l.trim().strip_prefix("- ")?.split_once("->"))).flat_map(move |(from, to)| from.split(',').map(move |f| Entry { from: plain(f).split(' ').map(str::to_string).collect(), to: to.trim().to_string(), needs_text }))
+    }).filter(|e| !e.from[0].is_empty() && !e.to.is_empty()).collect();
+    list.sort_by_key(|e| std::cmp::Reverse(e.from.len()));
+    list
+}
+
+const OWN: &str = "# Mi vocabulario de Voxi\n\nEscribe aquí tu forma de pedir las cosas, una por línea, con un guion delante. A la izquierda, lo que dices tú (puedes poner varias formas separadas por comas); a la derecha, lo que significa. Guarda el archivo y Voxi lo usa desde la siguiente petición. Lo que Voxi ya entiende está en HERRAMIENTAS.md.\n\nEjemplo (quita las comillas para usarlo): «- déjalo niquelado, el toque de la casa → pon efecto cálida»\n";
+/// Las expresiones que ha añadido la persona.
+pub fn own(dir: &Path) -> Vec<Entry> { std::fs::read_to_string(dir.join("VOCABULARIO.md")).map(|t| entries(&t.replace("\r\n", "\n"))).unwrap_or_default() }
+/// Deja en la carpeta de datos el vocabulario propio, si aún no está, y la lista de herramientas al día.
+pub fn write_guides(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let mine = dir.join("VOCABULARIO.md");
+    if !mine.exists() { let _ = std::fs::write(mine, OWN); }
+    let text = reference();
+    if std::fs::read_to_string(dir.join("HERRAMIENTAS.md")).ok().as_deref() != Some(&text) { let _ = std::fs::write(dir.join("HERRAMIENTAS.md"), text); }
+}
+/// Las herramientas con sus opciones y límites, sacadas de sus definiciones, y las expresiones que ya se entienden.
+fn reference() -> String {
+    let mut out = format!("{}\n\n# Opciones y límites\n\nLo escribe VS Voxi al arrancar; los cambios que hagas aquí se pierden.\n", MANUAL.trim_end());
+    for t in crate::tools::definitions() {
+        out += &format!("\n## {}\n\n{} (`{}`)\n\n", t["title"].as_str().unwrap_or(""), t["description"].as_str().unwrap_or(""), t["name"].as_str().unwrap_or(""));
+        for (key, p) in t["inputSchema"]["properties"].as_object().into_iter().flatten() {
+            let options = p["enum"].as_array().map(|l| format!(" Opciones: {}.", l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))).unwrap_or_default();
+            let limits = if p["minimum"].is_number() { format!(" De {} a {}.", p["minimum"], p["maximum"]) } else { String::new() };
+            let needed = if t["inputSchema"]["required"].as_array().is_some_and(|r| r.iter().any(|x| x == key)) { " (obligatorio)" } else { "" };
+            out += &format!("- `{key}`{needed}: {}{options}{limits}\n", p["description"].as_str().unwrap_or(""));
+        }
+    }
+    out + "\n" + VOCABULARY
+}
+struct Section { words: Vec<String>, text: String }
+fn manual() -> &'static Vec<Section> {
+    static LIST: OnceLock<Vec<Section>> = OnceLock::new();
+    LIST.get_or_init(|| MANUAL.split("\n## ").skip(1).filter_map(|s| {
+        let (title, rest) = s.split_once('\n')?;
+        let (words, text) = rest.split_once('\n')?;
+        Some(Section { words: words.strip_prefix("Palabras:")?.split(',').map(plain).collect(), text: format!("{title}. {}", text.trim()) })
+    }).collect())
+}
+
+/// Dónde acaba la petición y empieza el texto que se va a leer.
+fn text_start(said: &str) -> usize { said.char_indices().find(|(i, c)| "«\"“\n".contains(*c) || (*c == ':' && !said[i + 1..].starts_with(|n: char| n.is_ascii_digit()))).map_or(said.len(), |(i, _)| i) }
+
+/// La petición con las palabras del programa. El texto que se va a leer y los nombres de archivo quedan igual.
+pub fn interpret(said: &str, own: &[Entry]) -> String {
+    let (request, text) = said.split_at(text_start(said));
+    // Palabras con sus signos: «suena,» se compara como «suena» y conserva la coma.
+    let tokens: Vec<&str> = request.split_whitespace().collect();
+    let words: Vec<String> = tokens.iter().map(|t| plain(t)).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let fits = |e: &&Entry| words[i..].starts_with(&e.from) && (!e.needs_text || !text.is_empty());
+        let hit = own.iter().find(fits).or_else(|| vocabulary().iter().find(fits));
+        if let Some(Entry { from, to, .. }) = hit {
+            let last = tokens[i + from.len() - 1];
+            let opening: String = tokens[i].chars().take_while(|c| "¿¡(".contains(*c)).collect();
+            let closing: String = last.chars().rev().take_while(|c| ",.;!?)".contains(*c)).collect::<Vec<_>>().into_iter().rev().collect();
+            // «casi no se oye, sube…» no debe quedar como «sube el volumen, sube el volumen».
+            if !to.contains(' ') || !out.iter().any(|o| o.trim_end_matches([',', '.']) == to) { out.push(format!("{opening}{to}{closing}")); }
+            i += from.len();
+            continue;
+        }
+        let number = NUMBERS.iter().find(|(w, _)| *w == words[i]);
+        out.push(number.map_or_else(|| tokens[i].to_string(), |(w, n)| if tokens[i].len() == w.len() { n.to_string() } else { format!("{n}{}", tokens[i].trim_start_matches(char::is_alphanumeric)) }));
+        i += 1;
+    }
+    let lead = if request.ends_with(char::is_whitespace) && !text.is_empty() { " " } else { "" };
+    format!("{}{lead}{text}", out.join(" ").trim_end_matches(','))
+}
+
+/// Apartados del manual para esta petición ya traducida, para añadirlos a su mensaje.
+pub fn help(request: &str) -> String {
+    let said = plain(&request[..text_start(request)]);
+    let mut hits: Vec<(usize, usize)> = manual().iter().enumerate().map(|(i, s)| (s.words.iter().filter(|w| mentions(&said, w)).count(), i)).filter(|(n, _)| *n > 0).collect();
+    hits.sort_by_key(|(n, i)| (std::cmp::Reverse(*n), *i));
+    // Con un texto que leer y nada más claro, lo que se pide es una voz.
+    if hits.is_empty() && !request[text_start(request)..].trim_matches(|c: char| !c.is_alphanumeric()).is_empty() { hits.push((1, 0)); }
+    if hits.is_empty() { return String::new(); }
+    format!("\n\nMANUAL para esta petición:\n{}", hits.iter().take(MAX_SECTIONS).map(|(_, i)| manual()[*i].text.as_str()).collect::<Vec<_>>().join("\n"))
+}
+
+/// Lo que se resuelve sin el modelo.
+#[derive(Debug, PartialEq)]
+pub enum Direct { Say(String), Call(&'static str, Value) }
+
+const FILLER: [&str; 62] = ["el", "la", "los", "las", "un", "una", "lo", "le", "me", "se", "de", "del", "a", "al", "en", "y", "o", "que", "con", "por", "para", "este", "esta", "esto", "ese", "eso", "audio", "archivo", "grabacion", "pista", "activo", "voxi", "porfa", "favor", "ahora", "oye", "hola", "quiero", "necesito", "puedes", "podrias", "hazme", "haz", "poco", "bien", "muy", "justo", "hasta", "desde", "entre", "segundo", "segundos", "s", "voz", "perfil", "mi", "su", "casi", "mas", "ciento", "hz", "khz"];
+/// Todas las palabras de la petición se han entendido. Si sobra alguna, puede cambiar el sentido: que decida el modelo.
+fn understood(said: &str, known: &[&str]) -> bool { said.split(' ').all(|w| FILLER.contains(&w) || w.chars().all(|c| c.is_ascii_digit()) || known.iter().any(|k| k.split(' ').any(|p| p == w))) }
+
+fn numbers(raw: &str) -> Vec<f64> { regex::Regex::new(r"\d+(?:[.,]\d+)?").unwrap().find_iter(raw).filter_map(|m| m.as_str().replace(',', ".").parse().ok()).collect() }
+
+/// Resuelve la petición (ya traducida) si se entiende entera y solo tiene una lectura. Los argumentos pasan después por la
+/// misma revisión que los del modelo, y lo que crea archivos pide permiso igual.
+pub async fn direct(engine: &Engine, request: &str, files: &Files) -> Option<Direct> {
+    let at = text_start(request);
+    let raw = &request[..at];
+    let said = plain(raw);
+    let spoken = request[at..].trim_start_matches(|c: char| ":«\"“\n ".contains(c)).trim_end_matches(['»', '"', '”']).trim();
+    if said.is_empty() || mentions(&said, "no") || mentions(&said, "luego") || mentions(&said, "despues") { return None; }
+
+    if !spoken.is_empty() {
+        let profiles: Vec<String> = tts::list_profiles(&engine.layout).iter().filter_map(|p| p["name"].as_str().map(plain)).collect();
+        let voices = engine.voxi.edge_voices(&engine.http).await;
+        let edge: Vec<String> = voices.iter().filter(|v| v.starts_with("es-")).map(|v| plain(v.rsplit('-').next().unwrap_or("")).replace("multilingual", "").replace("neural", "")).collect();
+        let named = |list: &[String]| list.iter().filter(|n| mentions(&said, n)).max_by_key(|n| n.len()).cloned();
+        let (profile, voice) = (named(&profiles), named(&edge));
+        let qwen = QWEN_SPEAKERS.iter().find(|v| mentions(&said, &v.replace('_', " ")));
+        let matxa = MATXA.iter().flat_map(|(_, v)| v.iter()).find(|v| mentions(&said, v));
+        // Dos nombres, o ninguno: lo que toque lo decide el modelo o la voz habitual.
+        if [profile.is_some(), voice.is_some(), qwen.is_some(), matxa.is_some()].iter().filter(|x| **x).count() != 1 { return None; }
+        let name = profile.clone().or(voice.clone()).or(qwen.map(|v| v.replace('_', " "))).or(matxa.map(|v| v.to_string())).unwrap();
+        if !understood(&said, &[&name, "genera", "lea", "lee", "leer", "diga", "di", "hable", "cuente", "narre", "pronuncie", "despacio", "rapido", "qwen", "edge", "matxa", "clonada"]) { return None; }
+        let mut a = json!({ "text": spoken });
+        if let Some(p) = &profile { a["engine"] = json!("clone"); a["profile"] = json!(p); }
+        else if let Some(v) = &voice { a["engine"] = json!("edge"); a["voice"] = json!(voices.iter().filter(|x| x.starts_with("es-") && plain(x).contains(v.as_str())).min_by_key(|x| !x.starts_with("es-ES"))); }
+        else if let Some(v) = qwen { a["engine"] = json!("qwen"); a["voice"] = json!(v); }
+        else { a["engine"] = json!("matxa"); a["voice"] = json!(name); }
+        return Some(Direct::Call("voice_generate_audition", a));
+    }
+
+    let asks = request.contains('?');
+    if mentions(&said, "cuanto dura") && understood(&said, &["cuanto", "dura", "adjunto"]) {
+        let Some(path) = files.active(&said).filter(|p| Path::new(p).is_file()) else { return Some(Direct::Say(files.missing())) };
+        let seconds = crate::audio::duration(&engine.layout, Path::new(path)).await;
+        return (seconds > 0.0).then(|| Direct::Say(format!("«{}» dura {}.", voxi_files::file_name(path), length(seconds))));
+    }
+    if mentions(&said, "proyectos guardados") && understood(&said, &["proyectos", "guardados", "tengo", "hay", "dime", "ensename"]) {
+        let mut names: Vec<String> = std::fs::read_dir(&engine.layout.projects).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tacvs"))).filter_map(|p| p.file_stem().map(|n| format!("«{}»", n.to_string_lossy()))).collect();
+        names.sort();
+        return Some(Direct::Say(match names.len() { 0 => "No tienes ningún proyecto guardado.".into(), 1 => format!("Tienes un proyecto guardado: {}.", names[0]), n => format!("Tienes {n} proyectos guardados: {}.", names.join(", ")) }));
+    }
+    if mentions(&said, "proyecto") && said.starts_with("quita ") { return Some(Direct::Say("No puedo borrar proyectos: hazlo tú en la pantalla Proyectos.".into())); }
+    if asks { return None; }
+
+    // Una sola acción: si se piden dos («quita… y convierte…»), las ordena el modelo.
+    let actions = [has(&said, &["quita"]), voxi_args::effect_in(&said).is_some(), mentions(&said, "volumen"), has(&said, &["divide"]), mentions(&said, "une") || mentions(&said, "mezcla"), has(&said, &["convierte"]), has(&said, &["transcribe"])];
+    if actions.iter().filter(|x| **x).count() != 1 { return None; }
+    let names: Vec<String> = files.attached.iter().map(|p| plain(&voxi_files::file_name(p))).collect();
+    let known = |extra: &[&str]| { let mut all: Vec<&str> = names.iter().map(String::as_str).collect(); all.extend(extra); understood(&said, &all) };
+    match actions.iter().position(|x| *x)? {
+        0 if known(&["quita", "primeros", "primer", "ultimos", "ultimo", "principio", "final", "trozo", "tramo"]) && voxi_args::spoken_cut(raw, f64::MAX).is_some() => Some(Direct::Call("voice_render_audio", json!({}))),
+        1 if known(&["pon", "efecto", "radio", "eco", "robot", "bitcrusher", "calida"]) => Some(Direct::Call("voice_render_audio", json!({}))),
+        2 if (mentions(&said, "sube") != mentions(&said, "baja")) && known(&["sube", "baja", "volumen", "pon"]) && numbers(raw).len() <= 1 => Some(Direct::Call("voice_render_audio", json!({}))),
+        3 => {
+            let half = mentions(&said, "mitad");
+            // «en 3 trozos» dice cuántos salen, no por dónde se corta.
+            let parts = regex::Regex::new(r"(\d+)\s+(?:partes|trozos|pedazos|archivos|cortes)").unwrap();
+            let count = parts.captures(raw).and_then(|c| c[1].parse::<usize>().ok()).or_else(|| regex::Regex::new(r"divide en (\d+)\b.* (?:segundo|en el)").unwrap().captures(&said).and_then(|c| c[1].parse().ok()));
+            let mut points = numbers(raw);
+            if let Some(n) = count { if let Some(i) = points.iter().position(|p| *p == n as f64) { points.remove(i); } if !half && points.len() + 1 != n { return None; } }
+            let clear = known(&["divide", "mitad", "partes", "trozos", "pedazos", "archivos", "cortando"]) && (half != !points.is_empty()) && !raw.contains("minuto");
+            clear.then(|| Direct::Call("voice_split_audio", json!({ "split_points": points })))
+        }
+        4 => {
+            let mut order: Vec<(usize, &String)> = files.attached.iter().zip(&names).filter_map(|(p, n)| Some((said.find(n.as_str())?, p))).collect();
+            order.sort();
+            let mix = mentions(&said, "mezcla");
+            if order.len() < 2 || order.len() != files.attached.len() || !known(&["une", "mezcla", "suenen", "seguidos", "detras", "otro", "uno", "tras", "continuacion", "primero"]) { return None; }
+            // «pega B a continuación de A»: suena antes el que se nombra al final.
+            if !mix && order.len() == 2 && ["continuacion de", "detras de"].iter().any(|w| said.find(w).is_some_and(|i| i > order[0].0 && said[i + w.len()..].trim_start().starts_with(&names[files.attached.iter().position(|p| p == order[1].1).unwrap()]))) { order.reverse(); }
+            Some(Direct::Call("voice_merge_audio", json!({ "input_paths": order.iter().map(|(_, p)| p).collect::<Vec<_>>(), "mode": if mix { "mix" } else { "append" } })))
+        }
+        5 if voxi_args::format("", raw).is_some() && known(&["convierte", "formato", "mp3", "wav", "ulaw", "alaw", "sln", "sln16", "asterisk", "centralita", "16khz", "8khz", "24khz", "48khz", "mono"]) => Some(Direct::Call("voice_convert_audio", json!({}))),
+        6 if known(&["transcribe", "faster", "whisper", "cpp", "fasterwhisper", "whispercpp", "dicen", "dice"]) => Some(Direct::Call("voice_transcribe", json!({}))),
+        _ => None,
+    }
+}
+
+fn length(seconds: f64) -> String {
+    let total = seconds.round() as u64;
+    if seconds < 10.0 { return format!("{seconds:.1} segundos").replace(".0 ", " ").replace('.', ","); }
+    match (total / 60, total % 60) { (0, s) => format!("{s} segundos"), (1, 0) => "1 minuto".into(), (m, 0) => format!("{m} minutos"), (1, s) => format!("1 minuto y {s} segundos"), (m, s) => format!("{m} minutos y {s} segundos") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::Layout;
+    #[test]
+    fn traduce_sin_tocar_el_texto() {
+        for (said, means) in [
+            ("elimina los dos segundos del final", "quita los 2 segundos del final"),
+            ("Bájale el volumen un 15%, por favor", "baja el volumen un 15%, por favor"),
+            ("suena muy fuerte, bájalo", "baja el volumen"),
+            ("aumenta un 5%, que no se oye", "sube el volumen un 5%, que"),
+            ("quita el eco y quita el final", "quita el efecto eco y quita el final"),
+            ("quiero escuchar el audio", "quiero escuchar el audio"),
+            ("léeme despacito con Jorge: Sube la música, fuera", "genera más despacio con Jorge: Sube la música, fuera"),
+            ("quita la parte del 1:30 al 1:40", "quita la parte del 1:30 al 1:40"),
+            ("convierte eco.wav a mp3", "convierte eco.wav a mp3"),
+            ("baja el tono", "baja el tono"),
+        ] { assert_eq!(interpret(said, &[]), means, "{said}"); }
+    }
+    #[test]
+    fn el_vocabulario_propio_manda() {
+        let dir = tempfile::tempdir().unwrap();
+        write_guides(dir.path());
+        assert!(own(dir.path()).is_empty());
+        std::fs::write(dir.path().join("VOCABULARIO.md"), "# Mío\r\n\r\n- niquelado, dale → pon efecto cálida\r\n- como siempre -> convierte a mp3\r\n").unwrap();
+        write_guides(dir.path());
+        let own = own(dir.path());
+        assert_eq!(interpret("déjamelo niquelado", &own), "déjamelo pon efecto cálida");
+        assert_eq!(interpret("Como siempre.", &own), "convierte a mp3.");
+        let tools = std::fs::read_to_string(dir.path().join("HERRAMIENTAS.md")).unwrap();
+        assert!(tools.contains("- `rate`: Velocidad en porcentaje. De -50 a 50.") && tools.contains("cárgate"));
+    }
+    #[test]
+    fn el_manual_nombra_todo_lo_que_hay() {
+        for name in QWEN_SPEAKERS.iter().chain(&["radio", "echo", "robot", "bitcrusher", "warm", "append", "mix", "stereo", "asterisk_pack"]).chain(crate::audio::PROFILES.iter().filter(|p| **p != "mp3_original")) { assert!(MANUAL.contains(name), "{name}"); }
+        // Fuera quedan las que Voxi no usa y las que consulta el programa por su cuenta.
+        for t in crate::tools::definitions() { let name = t["name"].as_str().unwrap(); assert!(MANUAL.contains(name) || ["voice_studio_status", "voice_generate_batch", "voice_job_status", "voice_project_read", "voice_project_save", "voice_project_delete", "voice_save_clone_profile"].contains(&name), "{name}"); }
+    }
+    #[test]
+    fn cada_apartado_del_manual_se_encuentra() {
+        assert_eq!(manual().len(), MANUAL.matches("\n## ").count());
+        assert!(help("quita los 2 segundos del final").contains("cuts") && !help("quita los 2 segundos del final").contains("split_points van"));
+        assert_eq!(help("gracias"), "");
+        assert!(help("pon efecto radio: transcribe").contains("Efectos") && !help("pon efecto radio: transcribe").contains("whispercpp"));
+    }
+    #[tokio::test]
+    async fn resuelve_solo_lo_que_entiende_entero() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::new(Layout::from_root(dir.path(), true));
+        std::fs::write(engine.layout.voices.join("profiles.json"), json!({ "Lucía": { "sample": "samples/l.wav" } }).to_string()).unwrap();
+        std::fs::write(engine.layout.projects.join("Radio.tacvs"), "{}").unwrap();
+        let files = Files { attached: vec!["/x/uno.wav".into(), "/x/dos.wav".into()], ..Default::default() };
+        let ask = |said: &'static str| { let (engine, files) = (engine.clone(), files.clone()); async move { direct(&engine, &interpret(said, &[]), &files).await } };
+        let call = |name: &'static str, args: Value| Some(Direct::Call(name, args));
+        assert_eq!(ask("elimina los 2 primeros segundos").await, None, "«2 primeros» no se entiende todavía");
+        assert_eq!(ask("elimina los primeros 2 segundos").await, call("voice_render_audio", json!({})));
+        assert_eq!(ask("ponle efecto de robot").await, call("voice_render_audio", json!({})));
+        assert_eq!(ask("divide en 3 trozos en el 4 y en el 9").await, call("voice_split_audio", json!({ "split_points": [4.0, 9.0] })));
+        assert_eq!(ask("pega dos.wav a continuación de uno.wav").await, call("voice_merge_audio", json!({ "input_paths": ["/x/uno.wav", "/x/dos.wav"], "mode": "append" })));
+        assert_eq!(ask("que diga Lucía: hola").await, call("voice_generate_audition", json!({ "text": "hola", "engine": "clone", "profile": "lucia" })));
+        assert_eq!(ask("que Lucía cuente esto: hola").await, ask("que diga Lucía: hola").await);
+        assert_eq!(ask("mis proyectos").await, Some(Direct::Say("Tienes un proyecto guardado: «Radio».".into())));
+        for other in ["di: hola", "quita el eco del final", "que diga Lucía con tono triste: hola", "quita los primeros 2 segundos y conviértelo a mp3", "no le pongas eco", "divide en 3 trozos", "sube el volumen de la música de fondo", "¿puedes ponerle eco?", "une uno.wav con otro.wav", "cuéntame un chiste"] { assert_eq!(ask(other).await, None, "{other}"); }
+        assert_eq!(length(95.0), "1 minuto y 35 segundos");
+    }
+}

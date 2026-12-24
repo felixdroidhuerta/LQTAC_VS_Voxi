@@ -186,6 +186,10 @@ pub async fn voice(engine: &Engine, a: &mut Value, said: &str) -> R<()> {
 pub fn has(text: &str, roots: &[&str]) -> bool { text.split(' ').any(|w| roots.iter().any(|r| w.starts_with(r))) }
 /// Porcentaje que dice la frase («un 20%», «20 por ciento»). `raw` conserva los signos.
 pub fn percent(raw: &str) -> Option<f64> { regex::Regex::new(r"(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)").unwrap().captures(raw).and_then(|c| c[1].replace(',', ".").parse().ok()) }
+/// Lo mismo, y también «súbelo un 25»: un único número que no sea de segundos.
+fn volume_said(raw: &str) -> Option<f64> {
+    percent(raw).or_else(|| regex::Regex::new(r"(?i)\bun (\d+(?:[.,]\d+)?)\b(?:\s+(\p{L}+))?").unwrap().captures(raw).filter(|c| c.get(2).is_none_or(|w| !w.as_str().to_lowercase().starts_with("seg"))).and_then(|c| c[1].replace(',', ".").parse().ok()))
+}
 const UP: [&str; 6] = ["sub", "aument", "mas alt", "fuerte", "alto", "alta"];
 const DOWN: [&str; 7] = ["baj", "reduc", "disminu", "flojo", "floja", "suave", "menos"];
 
@@ -370,7 +374,9 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, file
             let points: Vec<f64> = match &a["split_points"] { Value::Array(l) => l.iter().filter_map(number).collect(), v => number(v).into_iter().collect() };
             let duration = crate::audio::duration(&engine.layout, Path::new(a["input_path"].as_str().unwrap())).await;
             let points = if ["mitad", "dos partes iguales"].iter().any(|w| mentions(&said, w)) { vec![(duration * 50.0).round() / 100.0] } else { points };
-            let inside: Vec<f64> = points.iter().copied().filter(|p| *p > 0.0 && *p < duration).collect();
+            let mut inside: Vec<f64> = points.iter().copied().filter(|p| *p > 0.0 && *p < duration).collect();
+            inside.sort_by(f64::total_cmp);
+            inside.dedup();
             if inside.is_empty() { return err(format!("El audio dura {duration:.1} segundos. ¿En qué segundo lo divido?")); }
             a["split_points"] = json!(inside);
             a.as_object_mut().unwrap().remove("duration");
@@ -387,7 +393,7 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, file
             }
             let (up, down) = (has(&said, &UP) || mentions(&said, "mas alto"), has(&said, &DOWN));
             if mentions(&said, "volumen") || up || down {
-                let v = percent(raw).or_else(|| number(&a["volume"]).filter(|n| *n != 0.0)).unwrap_or(20.0).abs();
+                let v = volume_said(raw).or_else(|| number(&a["volume"]).filter(|n| *n != 0.0)).unwrap_or(20.0).abs();
                 a["volume"] = json!((if down && !up { -v } else { v }).clamp(-90.0, 100.0));
             } else { a.as_object_mut().unwrap().remove("volume"); }
             let effect = effect_in(&said).or_else(|| effect_in(&hints).filter(|e| a["effect"] == *e)).unwrap_or("none");
@@ -443,6 +449,7 @@ mod tests {
         assert_eq!(spoken_cut("quita todo desde el segundo 3 hasta el final", 4.0), Some([3.0, 4.0]));
         assert_eq!(spoken_cut("quita todo salvo los 3 primeros segundos", 4.0), Some([3.0, 4.0]));
         assert_eq!(spoken_cut("quita todo salvo del segundo 1 al 2", 4.0), None);
+        assert_eq!((volume_said("sube el volumen un 25"), volume_said("sube el volumen, un 30%"), volume_said("sube el volumen un 3 segundos"), volume_said("sube el volumen")), (Some(25.0), Some(30.0), None, None));
         assert_eq!(spoken_cut("quita del segundo 9 hasta el final", 4.0), None);
         let mut a = json!({ "rate": 100, "pitch": 100, "volume": 100 });
         adjustments(&mut a, "genera con elvira un poco mas lento un 20", "genera con Elvira un poco más lento, un 20%");

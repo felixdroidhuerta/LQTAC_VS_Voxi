@@ -20,12 +20,12 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 - los segundos iniciales de, del comienzo, del inicio, al comienzo, al inicio, al principio, del arranque → del principio
 - al final, del cierre, de la cola, del fin → del final
 - emisora antigua, emisora, transistor, llamada de teléfono, llamada, por teléfono, teléfono, telefónica, telefónico, walkie, megáfono, altavoz viejo → efecto radio
-- eco, con eco, reverberación, cueva, catedral, montaña, retumbe → efecto eco
+- eco, con eco, reverberación, cueva, catedral, iglesia, montaña, retumbe → efecto eco
 - robótica, robótico, robot, androide, máquina → efecto robot
 - videojuego antiguo, videojuego, consola antigua, 8 bits, pixelado, bitcrusher → efecto bitcrusher
 - cálida, cálido, más calidez, más cercana, acogedora → efecto cálida
 - que suene como una, que suene como un, que suene como, que suene a, que parezca una, que parezca un, que parezca, métele, échale, dale, ponle, ponlo con, aplícale → pon
-- sube el volumen, súbele el volumen, súbeme el volumen, aumenta el volumen, dale volumen, dale más volumen, súbele, súbelo, súbeselo, sube, aumenta, casi no se oye, casi no se escucha, no se oye, no se escucha, se oye poco, se oye muy bajo, está bajito, está bajita, está muy bajo, está bajo, más alto, más fuerte, más volumen → sube el volumen
+- sube el volumen, súbele el volumen, súbeme el volumen, aumenta el volumen, dale volumen, dale más volumen, súbele, súbelo, súbeselo, sube, aumenta, casi no se oye, casi no se escucha, no se oye, no se escucha, se oye poco, se oye muy bajo, está bajito, está bajita, muy flojo, de flojo, está flojo, se oye flojo, se escucha flojo, está muy bajo, está bajo, más alto, más fuerte, más volumen → sube el volumen
 - baja el volumen, bájale el volumen, bájame el volumen, reduce el volumen, quítale volumen, bájale, bájalo, baja, reduce, está muy alto, está muy fuerte, está alto, suena muy fuerte, atruena, más bajo, más flojo, menos volumen → baja el volumen
 
 - súbele el tono, sube el tono → sube el tono

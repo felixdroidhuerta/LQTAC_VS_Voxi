@@ -56,7 +56,7 @@ impl Memory {
         std::fs::write(&temporary, serde_json::to_string_pretty(data).unwrap()).map_err(|e| e.to_string())?;
         std::fs::rename(&temporary, &self.file).map_err(|e| format!("No se pudo guardar lo aprendido: {e}"))
     }
-    fn enabled(&self) -> bool { self.data.lock().unwrap()["enabled"] == true }
+    pub fn enabled(&self) -> bool { self.data.lock().unwrap()["enabled"] == true }
 
     /// Para la ventana «Lo que he aprendido».
     pub fn view(&self) -> Value { let mut v = self.data.lock().unwrap().clone(); v["usual"] = self.usual_of(&v).map(|(label, _)| json!(label)).unwrap_or(Value::Null); v }

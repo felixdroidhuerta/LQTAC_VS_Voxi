@@ -66,7 +66,7 @@ async fn voxi_con_permisos_y_mcp_externo() {
 
     let r = voxi.send(&engine, &json!({ "text": "únelos" }), emit.clone()).await.unwrap();
     let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": false }), emit.clone()).await.unwrap();
-    assert_eq!(r["reply"], "Vale, no lo hago.");
+    assert_eq!(r["reply"], "Vale, no lo hago. Si te he entendido mal, dímelo de otra forma.");
     assert!(!events.lock().unwrap().iter().any(|e| e["name"] == "voice_merge_audio"));
 
     let r = voxi.send(&engine, &json!({ "text": "perfiles" }), emit.clone()).await.unwrap();

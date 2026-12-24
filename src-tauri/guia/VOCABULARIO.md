@@ -16,6 +16,7 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 
 ## Editar un audio
 - cárgate, fuera, quítale, quítame, elimina, elimínale, borra, bórrale, suprime, recorta, recórtale, corta, córtale, le sobran, sobran, me sobran, le sobra, sobra, no quiero → quita
+- quédate solo con, quédate con, déjame solo, deja solo, conserva solo, solo quiero → quita todo salvo
 - los segundos iniciales de, del comienzo, del inicio, al comienzo, al inicio, al principio, del arranque → del principio
 - al final, del cierre, de la cola, del fin → del final
 - emisora antigua, emisora, transistor, llamada de teléfono, llamada, por teléfono, teléfono, telefónica, telefónico, walkie, megáfono, altavoz viejo → efecto radio
@@ -35,6 +36,7 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 ## Dividir y unir
 - pártelo, párteme, parte el audio, parte este audio, parte esto, divídelo, divídeme, sepáralo, separa, trocéalo, trocea, haz trozos, córtalo en, córtalo por, corta el audio en, corta el audio por, corta en, corta por → divide
 - a la mitad, por la mitad, por el medio, por en medio, en mitades, en dos mitades, en dos partes iguales → por la mitad
+- pon primero, pon antes → une primero
 - junta, júntalos, júntame, únelos, úneme, unir, pega, pégalos, empalma, concatena, encadena → une
 - mézclalos, mézclame, superpón, a la vez, al mismo tiempo, por encima, de fondo → mezcla
 

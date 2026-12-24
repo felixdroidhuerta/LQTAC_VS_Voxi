@@ -198,7 +198,9 @@ pub fn adjustments(a: &mut Value, request: &str, raw: &str) {
     ];
     let asked = rules.iter().filter(|(_, _, _, up, down)| has(request, up) || has(request, down)).count();
     for (key, limit, usual, up, down) in rules {
-        let (up, down) = (has(request, up), has(request, down));
+        let (mut up, down) = (has(request, up), has(request, down));
+        // «En tono alegre» es el estilo; el tono solo cambia si se sube, se baja o se da una cifra.
+        if key == "pitch" && !has(request, &["agud"]) && !has(request, &UP) && !has(request, &DOWN) && !raw.contains(|c: char| c.is_ascii_digit()) { up = false; }
         if !up && !down { a.as_object_mut().unwrap().remove(key); continue; }
         let given = if asked == 1 { percent(raw) } else { None }.or_else(|| number(&a[key]).filter(|n| *n != 0.0)).unwrap_or(usual);
         let negative = if down && !up { true } else if key == "volume" && has(request, &DOWN) && !has(request, &["fuerte"]) { true } else { given < 0.0 };
@@ -240,12 +242,20 @@ pub fn effect_in(text: &str) -> Option<&'static str> { [("robot", "robot"), ("ra
 /// Tramo que quitar dicho con palabras: «los primeros 2 segundos», «los últimos 3», «del segundo 1 al 2».
 pub fn spoken_cut(raw: &str, duration: f64) -> Option<[f64; 2]> {
     let text = raw.to_lowercase().replace(['ú', 'Ú'], "u");
+    let [a, b] = named_cut(&text, duration)?;
+    if !text.contains("todo salvo") { return Some([a, b]); }
+    // «Quédate solo con…»: se quita el resto, si es un solo tramo.
+    if a <= 0.0 && b < duration { Some([b, duration]) } else if b >= duration && a > 0.0 { Some([0.0, a]) } else { None }
+}
+fn named_cut(text: &str, duration: f64) -> Option<[f64; 2]> {
     let n = |t: &str| number(&json!(t));
-    let find = |re: &str| regex::Regex::new(re).unwrap().captures(&text);
+    let find = |re: &str| regex::Regex::new(re).unwrap().captures(text);
     let time = r"(\d+(?:[.,:]\d+)?)";
     if let Some(c) = find(&format!(r"primer[oa]?s?\s+{time}")) { return n(&c[1]).map(|b| [0.0, b]); }
     if let Some(c) = find(&format!(r"ultim[oa]s?\s+{time}")) { return n(&c[1]).map(|b| [(duration - b).max(0.0), duration]); }
-    if let Some(c) = find(&format!(r"{time}\s*(?:s|segundos?)?\s+del\s+(principio|final)")) { let n = n(&c[1])?; return Some(if &c[2] == "principio" { [0.0, n] } else { [(duration - n).max(0.0), duration] }); }
+    if let Some(c) = find(&format!(r"{time}\s*(?:s|segundos?)?\s+(?:del\s+)?(principio|final|primer[oa]s|ultim[oa]s)\b")) { let n = n(&c[1])?; return Some(if c[2].starts_with("pri") { [0.0, n] } else { [(duration - n).max(0.0), duration] }); }
+    let from = r"(?:del?|desde|a partir del?)\s+(?:el\s+)?(?:segundos?\s+)?";
+    if let Some(c) = find(&format!(r"{from}{time}\s*(?:s|segundos?)?\s*(?:al?|hasta)\s+(?:el\s+)?final")) { return n(&c[1]).filter(|a| *a < duration).map(|a| [a, duration]); }
     let c = find(&format!(r"(?:del?|desde|entre)\s+(?:el\s+|los?\s+)?(?:segundos?\s+|minutos?\s+)?{time}\s*(?:s|segundos?)?\s*(?:al?|hasta|y)\s+(?:el\s+)?(?:segundos?\s+|minutos?\s+)?{time}"))?;
     let (a, b) = (n(&c[1])?, n(&c[2])?);
     (b > a).then_some([a, b])
@@ -428,6 +438,12 @@ mod tests {
         assert_eq!(spoken_cut("quita del segundo 1 al 2", 4.0), Some([1.0, 2.0]));
         assert_eq!(spoken_cut("corta los últimos 1,5 segundos", 4.0), Some([2.5, 4.0]));
         assert_eq!(spoken_cut("quita los primeros 2 segundos", 4.0), Some([0.0, 2.0]));
+        assert_eq!(spoken_cut("quita los 2 primeros segundos", 4.0), Some([0.0, 2.0]));
+        assert_eq!(spoken_cut("quita los 1,5 últimos segundos", 4.0), Some([2.5, 4.0]));
+        assert_eq!(spoken_cut("quita todo desde el segundo 3 hasta el final", 4.0), Some([3.0, 4.0]));
+        assert_eq!(spoken_cut("quita todo salvo los 3 primeros segundos", 4.0), Some([3.0, 4.0]));
+        assert_eq!(spoken_cut("quita todo salvo del segundo 1 al 2", 4.0), None);
+        assert_eq!(spoken_cut("quita del segundo 9 hasta el final", 4.0), None);
         let mut a = json!({ "rate": 100, "pitch": 100, "volume": 100 });
         adjustments(&mut a, "genera con elvira un poco mas lento un 20", "genera con Elvira un poco más lento, un 20%");
         assert_eq!(a, json!({ "rate": -20.0 }));

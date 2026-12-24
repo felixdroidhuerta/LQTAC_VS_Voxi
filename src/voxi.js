@@ -126,6 +126,22 @@
     row.append(open, reveal);
     box.append(name, element, row); log.append(box); scroll();
   }
+  // Lo que Voxi ha entendido al preguntar: solo se apunta si la persona dice que sí. No bloquea la conversación.
+  function lessonCard(lesson) {
+    const card = document.createElement('div'); card.className = 'voxi-card voxi-lesson';
+    const text = document.createElement('p'); text.textContent = `¿Lo apunto? «${lesson.from}» significa «${lesson.to}».`;
+    const detail = document.createElement('small'); detail.textContent = 'Lo entenderé así la próxima vez. Puedes borrarlo en «Lo que he aprendido».';
+    const row = document.createElement('div'); row.className = 'row';
+    const no = document.createElement('button'); no.type = 'button'; no.className = 'secondary-button small'; no.textContent = 'No';
+    const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'primary-button small'; yes.textContent = 'Apuntar';
+    const close = (ok, message) => card.replaceWith(Object.assign(document.createElement('div'), { className: 'tool ' + (ok ? 'ok' : 'fail'), textContent: message }));
+    no.onclick = () => close(false, 'No lo he apuntado.');
+    yes.onclick = async () => {
+      yes.disabled = no.disabled = true;
+      try { await window.voxi.learnWord(lesson); close(true, `Apuntado: «${lesson.from}» significa «${lesson.to}».`); } catch (error) { close(false, error.message); }
+    };
+    row.append(no, yes); card.append(text, detail, row); log.append(card); scroll();
+  }
   function pendingCard(pending) {
     const card = document.createElement('div'); card.className = 'voxi-card' + (pending.destructive ? ' destructive' : '');
     const text = document.createElement('p'); text.textContent = pending.summary;
@@ -187,6 +203,7 @@
       for (const warning of result.warnings || []) note('Servidor MCP no disponible: ' + warning);
       if (result.pending) { pendingCard(result.pending); return; }
       if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: Math.min(4200, 900 + result.reply.length * 28) }); speak(result.reply); }
+      if (result.lesson) lessonCard(result.lesson);
       if (result.process) openProcesses(result.process);
     } catch (error) {
       bubble('bot error', error.message);
@@ -418,6 +435,7 @@
     const heading = text => Object.assign(document.createElement('h4'), { textContent: text });
     const rows = [];
     if (data.notes.length) rows.push(heading('Me has pedido que recuerde'), ...data.notes.map(n => memoryRow(n.text, 'Lo tengo en cuenta siempre', n.id)).reverse());
+    if (data.words?.length) rows.push(heading('Mi vocabulario'), ...data.words.map(w => memoryRow(`«${w.from}» → ${w.to}`, 'También en VOCABULARIO.md; se borra una a una', w.id)));
     if (data.examples.length) rows.push(heading('Cómo pides las cosas'), ...data.examples.map(e => memoryRow(e.phrase, [TOOL_LABELS[e.tool] || e.tool, ENGINE_LABELS[e.args.engine], e.args.profile || e.args.voice, e.args.effect !== 'none' && e.args.effect, e.times > 1 && `${e.times} veces`].filter(Boolean).join(' · '), e.id)).reverse());
     if (!rows.length) rows.push(Object.assign(document.createElement('p'), { textContent: 'Todavía no he aprendido nada.' }));
     memoryList.replaceChildren(...rows);

@@ -45,7 +45,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 
 ## Comprobar
 ```bash
-cd src-tauri && cargo test            # 35 + 1 + 3 + 1 + 1 pruebas (necesita ffmpeg)
+cd src-tauri && cargo test            # 40 + 1 + 3 + 1 + 1 pruebas (necesita ffmpeg)
 test/ui-smoke.sh /tmp/shots           # interfaz real (Linux, xvfb)
 cd installer/src-tauri && cargo test  # necesita payload/ (ver build/build-installer.ps1)
 installer/test/smoke.sh /tmp/inst     # recorrido del instalador (Linux)

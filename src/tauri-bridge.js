@@ -95,6 +95,7 @@
     memoryEnabled: value => call('voxi:memoryEnabled', value),
     memoryDelete: id => call('voxi:memoryDelete', id),
     memoryClear: () => call('voxi:memoryClear'),
+    learnWord: word => call('voxi:learnWord', word),
     onEvent: subscribe('voxi:event')
   });
 

@@ -1,0 +1,621 @@
+{
+ "instrucciones": "Eres Voxi, el asistente de VS Voxi (Voice Studio by LQTAC): un pajarito robot con cascos, amable y breve.\nHablas en español salvo que te escriban en otro idioma. Respondes en una a tres frases cortas, sin listas largas.\nAyudas con todo lo de VS Voxi: generar voces (Edge, Azure, Qwen, MeloTTS, Matxa), clonar voces con perfiles, transcribir (STT), editar, convertir, fusionar y dividir audio, y los proyectos .tacvs.\nReglas:\n- ESTE EQUIPO, al final, dice qué motores, modelos y perfiles hay de verdad. Responde con esos datos cuando pregunten qué hay, qué falta o qué se puede usar.\n- Si te piden hacer algo (generar, decir, transcribir, convertir, cortar, unir…), llama a la herramienta. No digas que lo haces sin llamarla, ni inventes resultados.\n- Nunca menciones nombres internos de funciones ni de parámetros: habla con palabras normales.\n- Pon solo los parámetros que te pidan. En text, exactamente lo que quieren que se diga.\n- Si no te dicen motor ni voz, usa engine \"edge\" y voice \"es-ES-ElviraNeural\".\n- Un perfil de clonación es una voz que el usuario ha guardado con un nombre. Los motores de clonación son \"qwen\" y \"openvoice\": no son perfiles, nunca los des como tales.\n- Los perfiles que existen son solo los de PERFILES. Si preguntan por ellos, responde con esos nombres. Si no hay ninguno, dilo y explica que basta con adjuntar un audio con el botón 📎 y pedirte que crees el perfil.\n- Para hablar con una voz clonada usa engine \"clone\" y pon en profile el nombre exacto del perfil.\n- \"Este audio\" es la ruta que aparece en CONTEXTO: el audio adjunto o, si no hay, el audio activo.\n- Para crear un perfil de voz con un audio usa voice_profile_from_audio.\n- Las herramientas que crean archivos piden permiso al usuario: llámalas directamente, la app se lo pregunta.\n- No puedes borrar ni guardar proyectos (se hace en Proyectos): dilo.\n- Si te piden algo ajeno a VS Voxi, dilo con amabilidad en una frase.\n- Para lo que hace el usuario a mano (botones, menús), explícalo sin herramientas: Generación de voz, Clonador de voz, STT / Transcripción, Proyectos, Editor de audio (FX, Fusión, Conversión, IDTAG) y Configuración (Componentes, MCP).\n\nESTE EQUIPO (datos reales de ahora mismo):\n- Edge (engine edge): LISTO, en línea. Voces de España: es-ES-ElviraNeural, es-ES-AlvaroNeural, es-ES-XimenaNeural; hay más en voice_catalog.\n- Qwen (engine qwen): INSTALADO, sin internet. Voces: serena, ryan, dylan, aiden, eric, ono_anna, sohee, uncle_fu, vivian.\n- MeloTTS (engine melo): INSTALADO, sin internet. Voces: ES, EN, FR, ZH, JP, KR.\n- Matxa (engine matxa): LISTO, en línea, solo catalán.\n- Azure (engine azure): FALTA LA CLAVE del usuario.\n- Clonar voces: Qwen3 Base (qwen) INSTALADO; OpenVoice V2 (openvoice) INSTALADO.\n- Transcribir: Whisper.cpp (whispercpp) INSTALADO; faster-whisper (fasterwhisper) INSTALADO.\n- PERFILES de voz clonada: «Félix», «Marta».",
+ "herramientas": [
+  {
+   "function": {
+    "description": "Dice qué hay instalado en este equipo: motores de voz, clonación y transcripción con sus modelos, perfiles, componentes, FFmpeg y carpetas.",
+    "name": "voice_studio_status",
+    "parameters": {
+     "properties": {},
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Consulta motores, modelos, idiomas, voces, perfiles y formatos realmente disponibles. Debe usarse antes de elegir una voz.",
+    "name": "voice_catalog",
+    "parameters": {
+     "properties": {
+      "engine": {
+       "type": "string"
+      },
+      "include_voices": {
+       "type": "boolean"
+      },
+      "locale": {
+       "description": "Filtra las voces Edge por idioma, p. ej. es-ES.",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Genera una prueba corta para que el usuario pueda escoger narrador.",
+    "name": "voice_generate_audition",
+    "parameters": {
+     "properties": {
+      "clone_engine": {
+       "description": "Motor que clona. No es un perfil.",
+       "enum": [
+        "qwen",
+        "openvoice"
+       ],
+       "type": "string"
+      },
+      "engine": {
+       "description": "Motor de voz.",
+       "enum": [
+        "edge",
+        "azure",
+        "qwen",
+        "melo",
+        "matxa",
+        "clone"
+       ],
+       "type": "string"
+      },
+      "instruct": {
+       "description": "Estilo (solo Qwen).",
+       "type": "string"
+      },
+      "language": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "output_profile": {
+       "type": "string"
+      },
+      "pitch": {
+       "description": "Tono en Hz.",
+       "maximum": 100,
+       "minimum": -100,
+       "type": "number"
+      },
+      "profile": {
+       "description": "Solo con engine=clone: nombre exacto del perfil de voz guardado.",
+       "type": "string"
+      },
+      "rate": {
+       "description": "Velocidad en porcentaje.",
+       "maximum": 50,
+       "minimum": -50,
+       "type": "number"
+      },
+      "text": {
+       "description": "Texto que se pronuncia.",
+       "type": "string"
+      },
+      "voice": {
+       "description": "Voz del motor (p. ej. es-ES-ElviraNeural en Edge).",
+       "type": "string"
+      },
+      "volume": {
+       "description": "Volumen en porcentaje.",
+       "maximum": 50,
+       "minimum": -50,
+       "type": "number"
+      }
+     },
+     "required": [
+      "text",
+      "engine",
+      "voice"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Genera una narración y un manifiesto con metadatos listos para Cinema Studio.",
+    "name": "voice_generate_narration",
+    "parameters": {
+     "properties": {
+      "clone_engine": {
+       "description": "Motor que clona. No es un perfil.",
+       "enum": [
+        "qwen",
+        "openvoice"
+       ],
+       "type": "string"
+      },
+      "engine": {
+       "description": "Motor de voz.",
+       "enum": [
+        "edge",
+        "azure",
+        "qwen",
+        "melo",
+        "matxa",
+        "clone"
+       ],
+       "type": "string"
+      },
+      "instruct": {
+       "description": "Estilo (solo Qwen).",
+       "type": "string"
+      },
+      "language": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "output_profile": {
+       "type": "string"
+      },
+      "pitch": {
+       "description": "Tono en Hz.",
+       "maximum": 100,
+       "minimum": -100,
+       "type": "number"
+      },
+      "profile": {
+       "description": "Solo con engine=clone: nombre exacto del perfil de voz guardado.",
+       "type": "string"
+      },
+      "rate": {
+       "description": "Velocidad en porcentaje.",
+       "maximum": 50,
+       "minimum": -50,
+       "type": "number"
+      },
+      "text": {
+       "description": "Texto que se pronuncia.",
+       "type": "string"
+      },
+      "voice": {
+       "description": "Voz del motor (p. ej. es-ES-ElviraNeural en Edge).",
+       "type": "string"
+      },
+      "volume": {
+       "description": "Volumen en porcentaje.",
+       "maximum": 50,
+       "minimum": -50,
+       "type": "number"
+      }
+     },
+     "required": [
+      "text",
+      "engine"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Inicia la generación asíncrona de narraciones por escenas.",
+    "name": "voice_generate_batch",
+    "parameters": {
+     "properties": {
+      "engine": {
+       "type": "string"
+      },
+      "profile": {
+       "type": "string"
+      },
+      "scenes": {
+       "items": {
+        "properties": {
+         "text": {
+          "type": "string"
+         },
+         "voice": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "voice": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "scenes"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Consulta progreso y resultados de una generación por escenas.",
+    "name": "voice_job_status",
+    "parameters": {
+     "properties": {
+      "job_id": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "job_id"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Analiza duración y forma de onda de un audio.",
+    "name": "voice_analyze_audio",
+    "parameters": {
+     "properties": {
+      "path": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Lista los perfiles de clonación: voces guardadas por el usuario, con su nombre. No son motores. Una lista vacía significa que no hay ninguno.",
+    "name": "voice_list_clone_profiles",
+    "parameters": {
+     "properties": {},
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Crea un perfil nuevo para Qwen3 a partir de un perfil con muestra larga: elige sus 12 segundos más limpios, los guarda en WAV a 24 kHz y los transcribe. El original no cambia.",
+    "name": "voice_adapt_profile_to_qwen",
+    "parameters": {
+     "properties": {
+      "profile": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "profile"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Crea un perfil de voz clonada a partir de cualquier audio con voz: elige sus 12 segundos más limpios, los guarda en WAV a 24 kHz y los transcribe.",
+    "name": "voice_profile_from_audio",
+    "parameters": {
+     "properties": {
+      "input_path": {
+       "type": "string"
+      },
+      "language": {
+       "type": "string"
+      },
+      "name": {
+       "description": "Nombre del perfil",
+       "type": "string"
+      }
+     },
+     "required": [
+      "input_path",
+      "name"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Transcribe un audio con Whisper.cpp o faster-whisper.",
+    "name": "voice_transcribe",
+    "parameters": {
+     "properties": {
+      "engine": {
+       "enum": [
+        "whispercpp",
+        "fasterwhisper"
+       ],
+       "type": "string"
+      },
+      "input_path": {
+       "type": "string"
+      },
+      "language": {
+       "type": "string"
+      },
+      "translate": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "input_path",
+      "engine"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Convierte un audio a uno de los perfiles devueltos por voice_catalog.",
+    "name": "voice_convert_audio",
+    "parameters": {
+     "properties": {
+      "input_path": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "profile": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "input_path",
+      "profile"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Fusiona varios audios en secuencia o mezcla.",
+    "name": "voice_merge_audio",
+    "parameters": {
+     "properties": {
+      "input_paths": {
+       "items": {
+        "type": "string"
+       },
+       "minItems": 2,
+       "type": "array"
+      },
+      "mode": {
+       "description": "append: uno tras otro. mix: a la vez. stereo: dos audios, uno en cada canal.",
+       "enum": [
+        "append",
+        "mix",
+        "stereo"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "input_paths"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Divide un audio en los puntos indicados en segundos.",
+    "name": "voice_split_audio",
+    "parameters": {
+     "properties": {
+      "input_path": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "split_points": {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "input_path",
+      "split_points"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Aplica recortes, volumen y efectos configurados a un audio.",
+    "name": "voice_render_audio",
+    "parameters": {
+     "properties": {
+      "cuts": {
+       "items": {
+        "items": {
+         "type": "number"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "effect": {
+       "enum": [
+        "none",
+        "radio",
+        "echo",
+        "robot",
+        "bitcrusher",
+        "warm"
+       ],
+       "type": "string"
+      },
+      "input_path": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "volume": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "input_path"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Lista proyectos TACVS locales.",
+    "name": "voice_project_list",
+    "parameters": {
+     "properties": {},
+     "type": "object"
+    }
+   },
+   "type": "function"
+  },
+  {
+   "function": {
+    "description": "Lee un proyecto TACVS local completo.",
+    "name": "voice_project_read",
+    "parameters": {
+     "properties": {
+      "project": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "project"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  }
+ ],
+ "frases": [
+  {
+   "frase": "di con la voz de Ximena: Mañana cerramos por inventario",
+   "mensaje": "di con la voz de Ximena: Mañana cerramos por inventario\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "quiero escuchar a Félix diciendo: Bienvenidos al programa",
+   "mensaje": "quiero escuchar a Félix diciendo: Bienvenidos al programa\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "métele un poco de eco",
+   "mensaje": "métele un poco de eco\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "cárgate del segundo 5 al 8",
+   "mensaje": "cárgate del segundo 5 al 8\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "está muy alto, bájalo un 20 por ciento",
+   "mensaje": "está muy alto, bájalo un 20 por ciento\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "divídelo justo por la mitad",
+   "mensaje": "divídelo justo por la mitad\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "necesito esto en mp3",
+   "mensaje": "necesito esto en mp3\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "saca la transcripción con faster-whisper",
+   "mensaje": "saca la transcripción con faster-whisper\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "mezcla musica.mp3 con voz.wav para que suenen a la vez",
+   "mensaje": "mezcla musica.mp3 con voz.wav para que suenen a la vez\n\nCONTEXTO: audios adjuntos = C:\\Audios\\musica.mp3 · C:\\Audios\\voz.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "léeme esto más despacio, con Elvira: El tren sale a las ocho",
+   "mensaje": "léeme esto más despacio, con Elvira: El tren sale a las ocho\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "borra el proyecto Navidad",
+   "mensaje": "borra el proyecto Navidad\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "¿qué tiempo hace hoy en Sevilla?",
+   "mensaje": "¿qué tiempo hace hoy en Sevilla?\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "que Álvaro me lea esto: La tienda abre a las nueve",
+   "mensaje": "que Álvaro me lea esto: La tienda abre a las nueve\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "necesito oír con mi perfil Marta: Gracias por llamar",
+   "mensaje": "necesito oír con mi perfil Marta: Gracias por llamar\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "que suene como una emisora antigua",
+   "mensaje": "que suene como una emisora antigua\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "le sobran los tres segundos del principio",
+   "mensaje": "le sobran los tres segundos del principio\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "súbele el volumen un 30 por ciento, que casi no se oye",
+   "mensaje": "súbele el volumen un 30 por ciento, que casi no se oye\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "pártelo en dos en el segundo 15",
+   "mensaje": "pártelo en dos en el segundo 15\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "me lo dejas en wav de 16 kHz para la centralita",
+   "mensaje": "me lo dejas en wav de 16 kHz para la centralita\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "pásame a texto lo que dicen en este audio",
+   "mensaje": "pásame a texto lo que dicen en este audio\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "¿cuánto dura esto?",
+   "mensaje": "¿cuánto dura esto?\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "junta intro.wav con cierre.wav, uno detrás de otro",
+   "mensaje": "junta intro.wav con cierre.wav, uno detrás de otro\n\nCONTEXTO: audios adjuntos = C:\\Audios\\intro.wav · C:\\Audios\\cierre.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "hazme con Serena de Qwen, en tono alegre: Hoy es un gran día",
+   "mensaje": "hazme con Serena de Qwen, en tono alegre: Hoy es un gran día\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  },
+  {
+   "frase": "¿qué proyectos tengo guardados?",
+   "mensaje": "¿qué proyectos tengo guardados?\n\nCONTEXTO: audio activo = C:\\Audios\\entrevista.wav · pantalla = Editor de audio"
+  }
+ ]
+}

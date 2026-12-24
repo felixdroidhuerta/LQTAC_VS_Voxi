@@ -17,7 +17,7 @@ const MANUAL: &str = include_str!("../guia/HERRAMIENTAS.md");
 const MAX_SECTIONS: usize = 2;
 const NUMBERS: [(&str, &str); 24] = [("dos", "2"), ("tres", "3"), ("cuatro", "4"), ("cinco", "5"), ("seis", "6"), ("siete", "7"), ("ocho", "8"), ("nueve", "9"), ("diez", "10"), ("once", "11"), ("doce", "12"), ("trece", "13"), ("catorce", "14"), ("quince", "15"), ("dieciseis", "16"), ("veinte", "20"), ("veinticinco", "25"), ("treinta", "30"), ("cuarenta", "40"), ("cincuenta", "50"), ("sesenta", "60"), ("setenta", "70"), ("ochenta", "80"), ("noventa", "90")];
 
-pub struct Entry { from: Vec<String>, to: String, needs_text: bool }
+pub struct Entry { said: String, from: Vec<String>, to: String, needs_text: bool }
 /// Expresiones (en palabras normalizadas) y lo que significan, de la más larga a la más corta.
 fn vocabulary() -> &'static Vec<Entry> {
     static LIST: OnceLock<Vec<Entry>> = OnceLock::new();
@@ -26,7 +26,7 @@ fn vocabulary() -> &'static Vec<Entry> {
 fn entries(text: &str) -> Vec<Entry> {
     let mut list: Vec<Entry> = text.split("\n## ").flat_map(|section| {
         let needs_text = section.starts_with("Generar voz");
-        section.lines().filter_map(|l| l.trim().strip_prefix("- ")?.split_once('→').or_else(|| l.trim().strip_prefix("- ")?.split_once("->"))).flat_map(move |(from, to)| from.split(',').map(move |f| Entry { from: plain(f).split(' ').map(str::to_string).collect(), to: to.trim().to_string(), needs_text }))
+        section.lines().filter_map(|l| l.trim().strip_prefix("- ")?.split_once('→').or_else(|| l.trim().strip_prefix("- ")?.split_once("->"))).flat_map(move |(from, to)| from.split(',').map(move |f| Entry { said: f.trim().to_string(), from: plain(f).split(' ').map(str::to_string).collect(), to: to.trim().to_string(), needs_text }))
     }).filter(|e| !e.from[0].is_empty() && !e.to.is_empty()).collect();
     list.sort_by_key(|e| std::cmp::Reverse(e.from.len()));
     list
@@ -126,12 +126,27 @@ pub fn unknown(said: &str, translated: &str) -> bool {
     sounds_like_order(said) && !has(&plain(split_text(said).0), &verbs) && help(translated).is_empty()
 }
 
+/// El modelo ha contestado sin hacer nada a algo que parecía un encargo, y no es que no pueda: no lo ha entendido.
+pub fn missed(said: &str, translated: &str, reply: &str, files: &Files) -> bool {
+    let help = help(translated);
+    let reply = plain(reply);
+    !said.contains('?') && !["no puedo", "lo siento"].iter().any(|r| reply.starts_with(r)) && !help.contains("Lo que no hace") && (sounds_like_order(said) || files.attached.len() > 1)
+}
+/// El modelo dice cuánto dura el audio sin haberlo mirado.
+pub fn guesses_length(reply: &str) -> bool { let r = plain(reply); regex::Regex::new(r"\b(?:dura|duracion)\b.*\b\d+ (?:segundo|minuto)|\b\d+ (?:segundo|minuto)s? de duracion").unwrap().is_match(&r) }
+/// «voz.wav» dura 2 segundos.
+pub async fn real_length(engine: &Engine, said: &str, files: &Files) -> Option<String> {
+    let path = files.active(&plain(said)).filter(|p| Path::new(p).is_file())?;
+    let seconds = crate::audio::duration(&engine.layout, Path::new(path)).await;
+    (seconds > 0.0).then(|| format!("«{}» dura {}.", voxi_files::file_name(path), length(seconds)))
+}
+
 const ABILITIES: &str = "generar una voz, quitar un trozo, poner un efecto, cambiar el volumen, dividir, unir, convertir a otro formato o transcribir";
 /// La pregunta para aclarar `said`. Desde la segunda vez, con todo lo que se le puede pedir.
 pub fn question(said: &str, again: bool) -> String {
-    if again { return format!("Sigo sin entenderlo. ¿Qué quieres que haga? Puedo {ABILITIES}. Si prefieres dejarlo, dime «déjalo»."); }
+    if again { return format!("Sigo sin entenderlo. ¿Qué quieres que haga? Puedo {ABILITIES}. También puedes enseñármelo haciéndolo tú, o decirme «déjalo»."); }
     let said: String = split_text(said).0.trim().trim_end_matches(['.', ',', '!']).chars().take(80).collect();
-    format!("No sé qué quieres decir con «{said}». Dímelo de otra forma, por ejemplo «pon efecto cálida» o «baja el volumen un 20 por ciento», y te propongo apuntarlo para la próxima vez.")
+    format!("No sé qué quieres decir con «{said}». Dímelo de otra forma, por ejemplo «pon efecto cálida», o pulsa «Te lo enseño» y hazlo tú mientras tomo nota.")
 }
 /// Se sabe qué acción es, pero falta un dato: se pregunta solo por él.
 pub fn missing(translated: &str) -> Option<&'static str> {
@@ -211,7 +226,7 @@ pub fn teach(dir: &Path, left: &str, right: &str) -> crate::util::R<()> {
 }
 pub fn unteach(dir: &Path, left: &str) -> crate::util::R<()> { change(dir, left, None) }
 /// Las expresiones propias, para verlas y borrarlas en «Lo que he aprendido».
-pub fn own_list(dir: &Path) -> Vec<Value> { own(dir).iter().map(|e| { let from = e.from.join(" "); json!({ "id": format!("palabra:{from}"), "from": from, "to": e.to }) }).collect() }
+pub fn own_list(dir: &Path) -> Vec<Value> { own(dir).iter().map(|e| { json!({ "id": format!("palabra:{}", e.said), "from": e.said, "to": e.to }) }).collect() }
 
 /// Apartados del manual para esta petición ya traducida, para añadirlos a su mensaje.
 pub fn help(request: &str) -> String {
@@ -265,9 +280,8 @@ pub async fn direct(engine: &Engine, request: &str, files: &Files) -> Option<Dir
 
     let asks = request.contains('?');
     if mentions(&said, "cuanto dura") && understood(&said, &["cuanto", "dura", "adjunto"]) {
-        let Some(path) = files.active(&said).filter(|p| Path::new(p).is_file()) else { return Some(Direct::Say(files.missing())) };
-        let seconds = crate::audio::duration(&engine.layout, Path::new(path)).await;
-        return (seconds > 0.0).then(|| Direct::Say(format!("«{}» dura {}.", voxi_files::file_name(path), length(seconds))));
+        if files.active(&said).is_none_or(|p| !Path::new(p).is_file()) { return Some(Direct::Say(files.missing())); }
+        return real_length(engine, &said, files).await.map(Direct::Say);
     }
     if mentions(&said, "proyectos guardados") && understood(&said, &["proyectos", "guardados", "tengo", "hay", "dime", "ensename"]) {
         let mut names: Vec<String> = std::fs::read_dir(&engine.layout.projects).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tacvs"))).filter_map(|p| p.file_stem().map(|n| format!("«{}»", n.to_string_lossy()))).collect();
@@ -375,6 +389,10 @@ mod tests {
         for (said, means) in [("ponle eco", "pon eco"), ("plan 9", "pon efecto radio"), ("arréglalo", "une uno.wav con dos.wav"), ("eso", "pon efecto radio")] { assert_eq!(learned(said, means), None, "{said}"); }
         for order in ["déjamelo niquelado", "arréglalo", "quiero algo especial", "dale caña"] { assert!(unknown(order, &interpret(order, &[])), "{order}"); }
         for other in ["hola", "gracias", "cuéntame un chiste", "¿qué sabes hacer?", "ayúdame", "súbelo", "mándaselo por correo a mi jefe", "analiza este audio", "conviértelo", "transcríbelos", "únelas"] { assert!(!unknown(other, &interpret(other, &[])), "{other}"); }
+        let two = Files { attached: vec!["/x/uno.wav".into(), "/x/dos.wav".into()], ..Default::default() };
+        assert!(missed("déjalo más mono", "déjalo más mono", "El audio activo es voz.wav.", &Files::default()) && missed("primero uno.wav y detrás dos.wav", "", "Listo.", &two));
+        assert!(!missed("hola", "hola", "¡Hola!", &Files::default()) && !missed("tradúcelo al francés", "", "No puedo traducir al francés.", &Files::default()));
+        assert!(guesses_length("La grabación tiene una duración de aproximadamente 1 minuto y 30 segundos.") && !guesses_length("Puedo quitar 3 segundos del principio."));
         assert_eq!(in_words("voice_convert_audio", &json!({ "profile": "wav_16k" })).as_deref(), Some("convierte a wav 16khz"));
         assert_eq!(in_words("voice_render_audio", &json!({ "effect": "none", "volume": -20.0 })).as_deref(), Some("baja el volumen un 20 por ciento"));
         assert_eq!(in_words("voice_render_audio", &json!({ "effect": "echo", "cuts": [[0, 1]] })), None);

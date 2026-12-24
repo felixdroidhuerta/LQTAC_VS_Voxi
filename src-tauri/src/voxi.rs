@@ -94,6 +94,8 @@ pub struct Voxi {
     /// Lo que se preguntó y su explicación, si el programa la entiende sin el modelo. Se propone apuntarla cuando sale bien.
     explained: Mutex<Option<(String, Option<String>)>>,
     lesson: Mutex<Option<(String, String)>>,
+    /// Toma nota de lo que hace la persona en el programa.
+    watch: Mutex<Option<crate::voxi_watch::Watch>>,
 }
 
 fn clip(text: &str, size: usize) -> String { if text.chars().count() > size { text.chars().take(size).collect::<String>() + "…" } else { text.to_string() } }
@@ -101,7 +103,7 @@ fn base_name(p: &Value) -> String { Path::new(p.as_str().unwrap_or("?")).file_na
 
 impl Voxi {
     pub fn new(layout: &crate::paths::Layout) -> Voxi {
-        Voxi { root: layout.voxi_root.clone(), data: layout.voxi_data.clone(), server: Mutex::new(Server { state: "stopped".into(), ..Default::default() }), starting: tokio::sync::Mutex::new(()), messages: Mutex::new(Vec::new()), paused: Mutex::new(None), allow: Mutex::new(HashSet::new()), busy: AtomicBool::new(false), external: tokio::sync::Mutex::new(HashMap::new()), toolset: tokio::sync::Mutex::new(None), memory: Memory::new(&layout.voxi_data), processes: Processes::new(&layout.voxi_data), turn: Mutex::new(Default::default()), edge_names: tokio::sync::Mutex::new(Vec::new()), raw: Mutex::new(String::new()), doubt: Mutex::new(None), explained: Mutex::new(None), lesson: Mutex::new(None) }
+        Voxi { root: layout.voxi_root.clone(), data: layout.voxi_data.clone(), server: Mutex::new(Server { state: "stopped".into(), ..Default::default() }), starting: tokio::sync::Mutex::new(()), messages: Mutex::new(Vec::new()), paused: Mutex::new(None), allow: Mutex::new(HashSet::new()), busy: AtomicBool::new(false), external: tokio::sync::Mutex::new(HashMap::new()), toolset: tokio::sync::Mutex::new(None), memory: Memory::new(&layout.voxi_data), processes: Processes::new(&layout.voxi_data), turn: Mutex::new(Default::default()), edge_names: tokio::sync::Mutex::new(Vec::new()), raw: Mutex::new(String::new()), doubt: Mutex::new(None), explained: Mutex::new(None), lesson: Mutex::new(None), watch: Mutex::new(None) }
     }
 
     /// Nombres de las voces de Edge, consultados una vez por sesión. Sin conexión quedan las españolas y mexicanas habituales.
@@ -289,7 +291,7 @@ impl Voxi {
             "voice_convert_audio" => format!("Convertir {} a {}", base_name(&a["input_path"]), a["profile"].as_str().unwrap_or("?")),
             "voice_merge_audio" => format!("{} {}", if a["mode"] == "mix" { "Mezclar" } else if a["mode"] == "stereo" { "Poner en dos canales" } else { "Unir uno tras otro" }, a["input_paths"].as_array().map(|l| l.iter().map(base_name).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
             "voice_split_audio" => format!("Dividir {} en {} s", base_name(&a["input_path"]), a["split_points"].as_array().map(|l| l.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" s, ")).unwrap_or_default()),
-            "voice_render_audio" => format!("Editar {}{}{}{}", base_name(&a["input_path"]), a["effect"].as_str().filter(|e| *e != "none").map(|e| format!(" con efecto {e}")).unwrap_or_default(), a["cuts"].as_array().filter(|c| !c.is_empty()).map(|c| format!(", quitar {}", c.iter().map(|x| format!("de {} a {} s", x[0], x[1])).collect::<Vec<_>>().join(" y "))).unwrap_or_default(), a["volume"].as_f64().filter(|v| *v != 0.0).map(|v| format!(", volumen {v:+} %")).unwrap_or_default()),
+            "voice_render_audio" => format!("Editar {}{}{}{}", base_name(&a["input_path"]), a["effect"].as_str().filter(|e| *e != "none").map(|e| format!(" con efecto {}", match e { "echo" => "eco", "warm" => "cálida", e => e })).unwrap_or_default(), a["cuts"].as_array().filter(|c| !c.is_empty()).map(|c| format!(", quitar {}", c.iter().map(|x| format!("de {} a {} s", x[0], x[1])).collect::<Vec<_>>().join(" y "))).unwrap_or_default(), a["volume"].as_f64().filter(|v| *v != 0.0).map(|v| format!(", volumen {v:+} %")).unwrap_or_default()),
             _ => format!("{}: {}", tool.title, clip(&a.as_object().map(|o| o.iter().map(|(k, v)| format!("{k}={}", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect::<Vec<_>>().join(", ")).unwrap_or_default(), 220)),
         }
     }
@@ -507,6 +509,16 @@ impl Voxi {
             }
             rounds += 1;
             if new_calls.is_empty() {
+                let (said, files) = self.turn.lock().unwrap().clone();
+                let raw = self.raw.lock().unwrap().clone();
+                if rounds == 1 && crate::voxi_guide::guesses_length(&content) { if let Some(real) = crate::voxi_guide::real_length(engine, &said, &files).await { content = real; } }
+                else if rounds == 1 && self.memory.enabled() && crate::voxi_guide::missed(&raw, &said, &content, &files) {
+                    let explained = self.explained.lock().unwrap().take().map(|e| e.0);
+                    let again = explained.is_some();
+                    let said = explained.unwrap_or(raw);
+                    content = crate::voxi_guide::question(&said, again);
+                    *self.doubt.lock().unwrap() = Some(Doubt { said, so_far: String::new() });
+                }
                 let reply = if content.is_empty() { "Listo.".to_string() } else { Self::without_ids(&content) };
                 let mut m = self.messages.lock().unwrap();
                 m.push(json!({ "role": "assistant", "content": reply }));
@@ -564,7 +576,17 @@ impl Voxi {
     /// Añade a la respuesta la propuesta de apuntar algo, cuando no queda nada por autorizar.
     fn with_lesson(&self, mut result: Value) -> Value {
         if result["pending"].is_null() { if let Some((from, to)) = self.lesson.lock().unwrap().take() { result["lesson"] = json!({ "from": from, "to": to }); } }
+        // Para ofrecer «Te lo enseño».
+        if let Some(d) = self.doubt.lock().unwrap().as_ref() { result["doubt"] = json!(d.said); }
         result
+    }
+    /// Empieza a tomar nota (o lo deja, sin nada que enseñar).
+    pub fn watch(&self, said: Option<&str>) -> Value { *self.watch.lock().unwrap() = said.map(crate::voxi_watch::Watch::new); if said.is_some() { *self.doubt.lock().unwrap() = None; } json!(true) }
+    /// Algo hecho en la ventana del programa. Devuelve los pasos apuntados, si está tomando nota.
+    pub fn watched(&self, op: &str, payload: &Value) -> Vec<String> { self.watch.lock().unwrap().as_mut().map(|w| w.note(op, payload)).unwrap_or_default() }
+    pub fn watch_end(&self) -> R<Value> {
+        let watch = self.watch.lock().unwrap().take().ok_or("No estaba tomando nota.")?;
+        Ok(watch.finish(&crate::voxi_guide::own(&self.data)))
     }
     pub fn teach(&self, payload: &Value) -> R<Value> {
         crate::voxi_guide::teach(&self.data, payload["from"].as_str().unwrap_or(""), payload["to"].as_str().unwrap_or(""))?;
@@ -587,6 +609,13 @@ impl Voxi {
         *self.lesson.lock().unwrap() = None;
         let doubt = self.doubt.lock().unwrap().take();
         if doubt.is_some() && crate::voxi_guide::gives_up(&text) { return Ok(self.answer_directly(&text, "Vale, lo dejamos.")); }
+        if self.watch.lock().unwrap().is_some() && crate::voxi_watch::finishes(&text) { return self.watch_end(); }
+        if self.memory.enabled() && crate::voxi_watch::asks(&text) {
+            self.watch(Some(doubt.as_ref().map_or("", |d| &d.said)));
+            let mut out = self.answer_directly(&text, "Hazlo tú en el programa y yo apunto los pasos. Cuando acabes, pulsa «Ya está».");
+            out["watching"] = json!(true);
+            return Ok(out);
+        }
         let doubt = doubt.filter(|_| !text.contains('?'));
         let context = &payload["context"];
         let mut parts = Vec::new();
@@ -753,6 +782,7 @@ impl Voxi {
         *self.doubt.lock().unwrap() = None;
         *self.explained.lock().unwrap() = None;
         *self.lesson.lock().unwrap() = None;
+        *self.watch.lock().unwrap() = None;
         self.status()
     }
 

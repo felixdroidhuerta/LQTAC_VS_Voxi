@@ -51,6 +51,18 @@ fn manual_path(engine: &Engine) -> Option<PathBuf> {
 }
 
 pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: Value) -> R<Value> {
+    // Si Voxi está tomando nota, apunta lo que la persona hace y sale bien.
+    let doing = op.split(':').next().is_some_and(|area| ["audio", "stt", "voice", "clone"].contains(&area)).then(|| payload.clone());
+    let result = run(app, engine, op, payload).await;
+    if let (Some(payload), Ok(done)) = (doing, &result) {
+        if done["canceled"] != true {
+            let steps = engine.voxi.watched(op, &payload);
+            if !steps.is_empty() { emitter(app, "voxi:event")(json!({ "type": "watched", "steps": steps })); }
+        }
+    }
+    result
+}
+async fn run(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: Value) -> R<Value> {
     let layout = &engine.layout;
     match op {
         "app:info" => Ok(json!({ "name": "VS Voxi", "version": engine.version, "sourceRoot": p(&layout.engine_root), "projectsRoot": p(&layout.projects), "installRoot": p(&layout.install_root), "native": true })),
@@ -158,6 +170,8 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
         "voxi:memoryEnabled" => engine.voxi.memory.set_enabled(payload == true).map(|v| engine.voxi.learned(v)),
         "voxi:memoryDelete" => engine.voxi.forget(crate::voxi_memory::valid_id(&payload)?),
         "voxi:memoryClear" => engine.voxi.memory.forget(None).map(|v| engine.voxi.learned(v)),
+        "voxi:watch" => Ok(engine.voxi.watch(payload.as_str())),
+        "voxi:watchEnd" => engine.voxi.watch_end(),
         "voxi:learnWord" => engine.voxi.teach(&payload),
         "voxi:attach" => crate::voxi_files::check(engine, &payload).await,
         "voxi:processes" => Ok(crate::voxi_processes::view(engine).await),

@@ -23,6 +23,7 @@
 .voxi-card { align-self: stretch; padding: 10px 12px; border: 1px solid var(--gold); border-radius: 13px; background: rgba(242, 180, 65, .07); }
 .voxi-card p { margin: 0 0 4px; line-height: 1.45; }
 .voxi-card small { display: block; margin-bottom: 8px; color: var(--muted); }
+.voxi-watch ol { margin: 0 0 8px; padding-left: 20px; line-height: 1.45; }
 .voxi-card .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: flex-end; }
 .voxi-card label { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; margin: 0 auto 0 0; color: var(--muted); font-size: 11px; font-weight: 600; }
 .voxi-card label input { width: auto; height: auto; }

@@ -20,6 +20,7 @@ pub mod voxi_args;
 pub mod voxi_files;
 pub mod voxi_guide;
 pub mod voxi_memory;
+pub mod voxi_watch;
 pub mod voxi_processes;
 pub mod webview2;
 

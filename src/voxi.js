@@ -142,6 +142,28 @@
     };
     row.append(no, yes); card.append(text, detail, row); log.append(card); scroll();
   }
+  // «Te lo enseño»: la persona lo hace en el programa y aquí se van viendo los pasos apuntados.
+  let watchCard = null;
+  function showWatch() {
+    watchCard?.remove();
+    const card = document.createElement('div'); card.className = 'voxi-card voxi-watch';
+    const text = document.createElement('p'); text.textContent = 'Estoy tomando nota.';
+    const detail = document.createElement('small'); detail.textContent = 'Hazlo en el programa como siempre. Apunto los pasos, no los textos ni los archivos.';
+    const steps = document.createElement('ol'), row = document.createElement('div'); row.className = 'row';
+    const no = document.createElement('button'); no.type = 'button'; no.className = 'secondary-button small'; no.textContent = 'Cancelar';
+    const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'primary-button small'; yes.textContent = 'Ya está';
+    const close = () => { card.remove(); watchCard = null; };
+    no.onclick = async () => { close(); await window.voxi.watch(null); note('He dejado de tomar nota.'); };
+    yes.onclick = () => { close(); run(() => window.voxi.watchEnd()); };
+    row.append(no, yes); card.append(text, detail, steps, row); log.append(card); watchCard = card; scroll();
+  }
+  function offerWatch(said) {
+    document.querySelectorAll('.voxi-teach').forEach(old => old.remove());
+    const box = document.createElement('div'); box.className = 'voxi-chips voxi-teach';
+    const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Te lo enseño';
+    button.onclick = async () => { box.remove(); try { await window.voxi.watch(said); showWatch(); } catch (error) { note(error.message); } };
+    box.append(button); log.append(box); scroll();
+  }
   function pendingCard(pending) {
     const card = document.createElement('div'); card.className = 'voxi-card' + (pending.destructive ? ' destructive' : '');
     const text = document.createElement('p'); text.textContent = pending.summary;
@@ -204,6 +226,8 @@
       if (result.pending) { pendingCard(result.pending); return; }
       if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: Math.min(4200, 900 + result.reply.length * 28) }); speak(result.reply); }
       if (result.lesson) lessonCard(result.lesson);
+      if (result.watching) showWatch(); else if (watchCard && (result.lesson || result.process)) { watchCard.remove(); watchCard = null; }
+      if (result.doubt) offerWatch(result.doubt);
       if (result.process) openProcesses(result.process);
     } catch (error) {
       bubble('bot error', error.message);
@@ -266,6 +290,7 @@
   window.voxi.onEvent(data => {
     if (data.type === 'tool-start') toolStart(data);
     else if (data.type === 'tool-end') toolEnd(data);
+    else if (data.type === 'watched') { watchCard?.querySelector('ol').append(...data.steps.map(step => Object.assign(document.createElement('li'), { textContent: step }))); scroll(); }
     else if (data.type === 'state') {
       if (data.state === 'thinking') setSprite('pensando');
       else if (data.state === 'starting') setSprite('procesando', 'Despertando… (la primera vez tarda un poco)');

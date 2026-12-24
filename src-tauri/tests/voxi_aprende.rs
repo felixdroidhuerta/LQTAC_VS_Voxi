@@ -25,7 +25,7 @@ async fn pregunta_hasta_entenderlo_y_lo_apunta() {
     assert!(say("pues bien bonito").await["reply"].as_str().unwrap().starts_with("Sigo sin entenderlo."));
     assert_eq!(say("con un efecto").await["reply"], "¿Qué efecto: radio, eco, robot, bitcrusher o cálida?");
     let r = say("cálida").await;
-    assert_eq!(r["pending"]["summary"], "Editar voz.wav con efecto warm", "{r}");
+    assert_eq!(r["pending"]["summary"], "Editar voz.wav con efecto cálida", "{r}");
     assert!(r["lesson"].is_null());
     let r = answer(&r, true).await;
     assert_eq!(r["lesson"]["from"], "déjamelo niquelado", "{r}");
@@ -34,9 +34,17 @@ async fn pregunta_hasta_entenderlo_y_lo_apunta() {
     assert_eq!(seen["words"].as_array().unwrap().len(), 1);
     // La siguiente vez lo entiende a la primera.
     let r = say("déjamelo niquelado").await;
-    assert_eq!(r["pending"]["summary"], "Editar voz.wav con efecto warm");
+    assert_eq!(r["pending"]["summary"], "Editar voz.wav con efecto cálida");
     assert!(answer(&r, true).await["lesson"].is_null());
     assert!(requests.lock().unwrap().is_empty(), "nada de esto usa el modelo");
+
+    // «Te lo enseño»: apunta lo que se hace en el programa.
+    assert_eq!(say("arréglalo").await["doubt"], "arréglalo");
+    assert_eq!(say("te lo enseño").await["watching"], true);
+    engine.voxi.watched("audio:render", &json!({ "duration": 2.0, "cuts": [[0, 0.5]], "volume": 30, "effect": "none" }));
+    let r = say("ya está").await;
+    assert_eq!((&r["process"]["name"], r["process"]["steps"].as_array().unwrap().len()), (&json!("arréglalo"), 2));
+    assert!(engine.voxi.watched("stt:transcribe", &json!({})).is_empty() && engine.voxi.watch_end().is_err());
 
     // Dejarlo, o cambiar de tema con una pregunta.
     say("arréglalo").await;

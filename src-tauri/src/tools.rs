@@ -51,6 +51,7 @@ pub fn definitions() -> Vec<Value> {
         t("voice_merge_audio", "Fusionar audios", "Fusiona varios audios en secuencia o mezcla.", obj(json!({ "input_paths": { "type": "array", "minItems": 2, "items": { "type": "string" } }, "mode": { "type": "string", "enum": ["append", "mix", "stereo"], "default": "append", "description": "append: uno tras otro. mix: a la vez. stereo: dos audios, uno en cada canal." }, "name": { "type": "string" } }), &["input_paths"]), WRITE),
         t("voice_split_audio", "Dividir audio", "Divide un audio en los puntos indicados en segundos.", obj(json!({ "input_path": { "type": "string" }, "split_points": { "type": "array", "items": { "type": "number" } }, "duration": { "type": "number" }, "name": { "type": "string" } }), &["input_path", "split_points"]), WRITE),
         t("voice_render_audio", "Editar audio", "Aplica recortes, volumen y efectos configurados a un audio.", obj(json!({ "input_path": { "type": "string" }, "duration": { "type": "number" }, "cuts": { "type": "array", "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } } }, "volume": { "type": "number" }, "effect": { "type": "string", "enum": ["none", "radio", "echo", "robot", "bitcrusher", "warm"] }, "fx": { "type": "object" }, "name": { "type": "string" } }), &["input_path"]), WRITE),
+        t("voice_write_tags", "Escribir etiquetas", "Escribe el título, el artista y otras etiquetas (IDTAG) de un audio.", obj(json!({ "input_path": { "type": "string" }, "tags": { "type": "object", "properties": { "title": { "type": "string" }, "artist": { "type": "string" }, "album": { "type": "string" }, "genre": { "type": "string" }, "date": { "type": "string" }, "comment": { "type": "string" } } }, "in_place": { "type": "boolean", "default": false, "description": "true: en el mismo archivo. false: en una copia." } }), &["input_path", "tags"]), WRITE),
         t("voice_project_list", "Lista de proyectos", "Lista proyectos TACVS locales.", obj(json!({}), &[]), READ),
         t("voice_project_read", "Leer proyecto", "Lee un proyecto TACVS local completo.", obj(json!({ "project": { "type": "string" } }), &["project"]), READ),
         t("voice_project_save", "Guardar proyecto", "Guarda un proyecto TACVS local. No sobrescribe salvo overwrite=true.", obj(json!({ "name": { "type": "string" }, "project": { "type": "object" }, "overwrite": { "type": "boolean", "default": false } }), &["name", "project"]), WRITE),
@@ -181,6 +182,7 @@ pub async fn call(engine: &Arc<Engine>, name: &str, args: Value) -> R<Value> {
         "voice_convert_audio" => audio::convert(layout, &args).await,
         "voice_merge_audio" => audio::merge(layout, &args).await,
         "voice_split_audio" => audio::split(layout, &args).await,
+        "voice_write_tags" => audio::idtag(layout, &args).await,
         "voice_render_audio" => audio::render(layout, &args).await,
         "voice_project_list" => Ok(json!({ "projects": engine.projects.list(layout).await?, "root": layout.projects.to_string_lossy() })),
         "voice_project_read" => {
@@ -214,9 +216,9 @@ pub async fn call(engine: &Arc<Engine>, name: &str, args: Value) -> R<Value> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn veinte_herramientas_con_anotaciones() {
+    fn las_herramientas_con_anotaciones() {
         let tools = super::definitions();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
         assert!(tools.iter().all(|t| t["annotations"]["readOnlyHint"].is_boolean()));
         assert_eq!(tools.iter().filter(|t| t["annotations"]["destructiveHint"] == true).count(), 1);
     }

@@ -88,12 +88,12 @@ async fn voxi_con_permisos_y_mcp_externo() {
     // Adjuntos: varios archivos con un solo permiso, sin otra vuelta del modelo.
     let second = common::tone(dir.path(), "dos.wav", 2).to_string_lossy().to_string();
     let context = json!({ "files": [tone_s, second], "audioPath": null });
-    let r = voxi.send(&engine, &json!({ "text": "conviértelos a mp3", "context": context }), emit.clone()).await.unwrap();
+    let r = voxi.send(&engine, &json!({ "text": "conviértelos a mp3, majo", "context": context }), emit.clone()).await.unwrap();
     assert_eq!(r["pending"]["summary"], "Convertir voz.wav a mp3, y lo mismo con dos.wav");
     assert!(requests.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("audios adjuntos ="));
     let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": true }), emit.clone()).await.unwrap();
     assert_eq!(r["reply"], "voz.wav: hecho.\ndos.wav: hecho.");
-    let r = voxi.send(&engine, &json!({ "text": "conviértelos a wav", "context": context }), emit.clone()).await.unwrap();
+    let r = voxi.send(&engine, &json!({ "text": "conviértelos a wav, majo", "context": context }), emit.clone()).await.unwrap();
     let before = events.lock().unwrap().len();
     let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": false }), emit.clone()).await.unwrap();
     assert_eq!(r["reply"], "Vale, no lo hago.");

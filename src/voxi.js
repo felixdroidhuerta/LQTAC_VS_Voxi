@@ -394,7 +394,7 @@
     renderSteps(); processForm.elements.name.focus();
   }
   function renderSteps() {
-    const { kinds, voices, effects, formats, profiles, languages, max } = processData.options;
+    const { kinds, voices, effects, merges, bands, formats, profiles, languages, max } = processData.options;
     p$('[data-add]').disabled = editing.steps.length >= max;
     stepList.replaceChildren(...editing.steps.map((step, index) => {
       const row = el('li'), body = el('div', { className: 'voxi-step' });
@@ -417,7 +417,34 @@
         body.append(select);
       }
       else if (step.kind === 'profile') { if (!step.language) step.language = 'es'; const spoken = choice(languages, step.language, 'Idioma de la voz'); spoken.onchange = () => { step.language = spoken.value; }; body.append(spoken); field('value', { type: 'text', className: 'wide', maxLength: 40, placeholder: 'Nombre del perfil (vacío: lo eliges al pedirlo)' }, 'Nombre del perfil'); }
-      else if (step.kind === 'effect') list(effects, 'Efecto');
+      else if (step.kind === 'effect') {
+        const effect = choice(effects, step.value, 'Efecto'); step.value = effect.value;
+        effect.onchange = () => { editing.steps[index] = { kind: 'effect', value: effect.value, intensity: step.intensity }; renderSteps(); };
+        body.append(effect); field('intensity', { type: 'number', min: 0, max: 150, placeholder: '100' }, 'Intensidad', '% intensidad');
+        if (step.value === 'echo') field('echo_delay', { type: 'number', min: 20, max: 1600, placeholder: '650' }, 'Retardo del eco', 'ms');
+        if (step.value === 'bitcrusher') field('bits', { type: 'number', min: 3, max: 16, placeholder: '4' }, 'Bits', 'bits');
+      }
+      else if (step.kind === 'eq') {
+        step.bands ||= {};
+        const grid = el('div', { className: 'voxi-step-bands' });
+        const band = (title, get, set) => { const label = el('label'), input = el('input', { type: 'number', min: -12, max: 12, step: .5, placeholder: '0', value: get() ?? '' }); input.oninput = () => set(input.value); label.append(el('span', { textContent: title }), input); grid.append(label); };
+        for (const hz of bands) band(hz < 1000 ? `${hz} Hz` : `${hz / 1000} kHz`, () => step.bands[`eq_${hz}`], value => { step.bands[`eq_${hz}`] = value; });
+        band('Metálico', () => step.metal, value => { step.metal = value; });
+        body.append(grid, el('span', { textContent: 'dB, de −12 a 12' }));
+      }
+      else if (step.kind === 'keep') field('value', { type: 'text', placeholder: '10-20' }, 'Tramo que se queda, en segundos', 's (inicio-fin; -10: los 10 últimos)');
+      else if (step.kind === 'split') field('value', { type: 'text', className: 'wide', placeholder: '4 partes · cada 10 · 10; 25' }, 'Cómo dividir');
+      else if (step.kind === 'merge') {
+        list(merges, 'Cómo unir'); step.files ||= [];
+        const files = el('ol', { className: 'voxi-step-files' });
+        step.files.forEach((file, at) => { const item = el('li', { title: file }), drop = el('button', { type: 'button', className: 'icon-button', textContent: '✕', title: 'Quitar audio' }); drop.setAttribute('aria-label', `Quitar audio ${at + 1}`); drop.onclick = () => { step.files.splice(at, 1); renderSteps(); }; item.append(el('span', { textContent: file ? file.split(/[\\/]/).pop() : 'El audio de ese momento' }), drop); files.append(item); });
+        const add = (text, run) => { const button = el('button', { type: 'button', className: 'button ghost', textContent: text }); button.onclick = run; body.append(button); };
+        if (step.files.length) body.append(files); else body.append(el('span', { textContent: 'Los que adjunte al pedirlo' }));
+        add('+ Archivo', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Audio que unir' }).catch(error => { processMessage.textContent = error.message; return { canceled: true }; }); if (!result.canceled) { step.files.push(result.filePath); renderSteps(); } });
+        add('+ El audio de ese momento', () => { step.files.push(''); renderSteps(); });
+      }
+      else if (step.kind === 'tags') { step.tags ||= {}; for (const [key, title] of [['title', 'Título'], ['artist', 'Artista'], ['album', 'Álbum'], ['genre', 'Género'], ['date', 'Año'], ['comment', 'Comentario']]) { const input = el('input', { type: 'text', maxLength: 200, placeholder: title, value: step.tags[key] || '' }); input.setAttribute('aria-label', title); input.oninput = () => { step.tags[key] = input.value; }; body.append(input); } }
+      else if (step.kind === 'transcribe') list([['', 'En su idioma'], ['en', 'Traducir al inglés']], 'Idioma del texto');
       else if (step.kind === 'convert') list(formats, 'Formato');
       else if (step.kind === 'adapt') list([['', 'El perfil que diga al pedirlo'], ...profiles.map(name => [name, name])], 'Perfil');
       else if (step.kind === 'volume') field('value', { type: 'number', min: -90, max: 100, placeholder: '20' }, 'Cambio de volumen', '% (negativo para bajar)');
@@ -446,7 +473,7 @@
   document.body.append(memoryDialog);
   const memoryList = memoryDialog.querySelector('.voxi-memory-list'), memoryToggle = memoryDialog.querySelector('input'), clearMemory = memoryDialog.querySelector('[data-clear]');
   const ENGINE_LABELS = { edge: 'Edge TTS', azure: 'Azure Speech', qwen: 'Qwen TTS', melo: 'MeloTTS', matxa: 'Matxa', clone: 'voz clonada', whispercpp: 'Whisper.cpp', fasterwhisper: 'faster-whisper' };
-  const TOOL_LABELS = { voice_generate_audition: 'prueba de voz', voice_generate_narration: 'narración', voice_generate_batch: 'narraciones por escenas', voice_transcribe: 'transcribir', voice_adapt_profile_to_qwen: 'convertir perfil a Qwen3', voice_profile_from_audio: 'crear perfil de voz', voice_convert_audio: 'convertir', voice_merge_audio: 'fusionar', voice_split_audio: 'dividir', voice_render_audio: 'editar' };
+  const TOOL_LABELS = { voice_generate_audition: 'prueba de voz', voice_generate_narration: 'narración', voice_generate_batch: 'narraciones por escenas', voice_transcribe: 'transcribir', voice_adapt_profile_to_qwen: 'convertir perfil a Qwen3', voice_profile_from_audio: 'crear perfil de voz', voice_convert_audio: 'convertir', voice_merge_audio: 'fusionar', voice_split_audio: 'dividir', voice_write_tags: 'escribir etiquetas', voice_render_audio: 'editar' };
   function memoryRow(text, detail, id) {
     const row = document.createElement('div'); row.className = 'voxi-memory-item';
     const words = document.createElement('div'), title = document.createElement('span'), small = document.createElement('small');

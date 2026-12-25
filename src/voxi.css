@@ -94,4 +94,11 @@ body.generating #voxi-launcher::before { animation: none; }
 .voxi-step select { flex: 1 1 200px; width: auto; min-width: 0; }
 .voxi-step input { width: 90px; }
 .voxi-step input.wide { flex: 1 1 100%; width: 100%; }
+.voxi-step input[type="text"]:not(.wide) { flex: 1 1 120px; }
+.voxi-step-bands { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 6px; flex: 1 1 100%; }
+.voxi-step-bands label { display: grid; gap: 3px; text-align: center; }
+.voxi-step-bands input { width: 100%; }
+.voxi-step-files { display: grid; gap: 4px; flex: 1 1 100%; margin: 0; padding-left: 22px; }
+.voxi-step-files li { border: 0; padding: 0; }
+.voxi-step-files button { margin-left: 8px; }
 .voxi-step-tools { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }

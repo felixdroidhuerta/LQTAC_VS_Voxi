@@ -15,15 +15,23 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 - más deprisa, rapidito, rapidita, bien rápido, más rápido, más rápida, rápido, rápida, deprisa, a toda prisa, ligero → más rápido
 
 ## Editar un audio
+- bajos, subgraves, sonidos graves, frecuencias graves, frecuencias bajas → graves
+- sonidos agudos, frecuencias agudas, frecuencias altas, chirridos → agudos
+- frecuencias medias, sonidos medios → medios
 - cárgate, fuera, quítale, quítame, elimina, elimínale, borra, bórrale, suprime, recorta, recórtale, corta, córtale, le sobran, sobran, me sobran, le sobra, sobra, no quiero → quita
-- quédate solo con, quédate con, déjame solo, deja solo, conserva solo, solo quiero → quita todo salvo
+- quédate solo con, quédate con, déjame solo, deja solo, conserva solo, solo quiero, solo necesito, solo me interesa, me interesa solo, me quedo con, guarda solo, guarda únicamente, guarda solamente, conserva, quiero únicamente, solamente quiero → quita todo salvo
 - los segundos iniciales de, del comienzo, del inicio, al comienzo, al inicio, al principio, del arranque → del principio
+- por delante, de delante → del principio
+- por detrás, de detrás → del final
+- limítalo a, acórtalo a, redúcelo a, recórtalo a, que no pase de, que no dure más de → que dure
 - al final, del cierre, de la cola, del fin → del final
 - emisora antigua, emisora, transistor, llamada de teléfono, llamada, por teléfono, teléfono, telefónica, telefónico, walkie, megáfono, altavoz viejo → efecto radio
 - eco, con eco, reverberación, cueva, catedral, iglesia, montaña, retumbe → efecto eco
 - robótica, robótico, robot, androide, máquina → efecto robot
-- videojuego antiguo, videojuego, consola antigua, 8 bits, pixelado, bitcrusher → efecto bitcrusher
+- videojuego antiguo, videojuego, consola antigua, pixelado, bitcrusher → efecto bitcrusher
 - cálida, cálido, más calidez, más cercana, acogedora → efecto cálida
+- que se entienda mejor la voz, que se entienda mejor, que se entienda la voz, que la voz se entienda mejor, más claridad, voz más clara, voz más nítida → sube la banda de 3000 Hz 4 dB y baja la banda de 170 Hz 3 dB
+- más cuerpo, más peso, más profundidad → sube los graves 4 dB
 - que suene como una, que suene como un, que suene como, que suene a, que parezca una, que parezca un, que parezca, métele, échale, dale, ponle, ponlo con, aplícale → pon
 - sube el volumen, súbele el volumen, súbeme el volumen, aumenta el volumen, dale volumen, dale más volumen, súbele, súbelo, súbeselo, sube, aumenta, casi no se oye, casi no se escucha, no se oye, no se escucha, se oye poco, se oye muy bajo, está bajito, está bajita, muy flojo, de flojo, está flojo, se oye flojo, se escucha flojo, está muy bajo, está bajo, más alto, más fuerte, más volumen → sube el volumen
 - baja el volumen, bájale el volumen, bájame el volumen, reduce el volumen, quítale volumen, bájale, bájalo, baja, reduce, está muy alto, está muy fuerte, está alto, suena muy fuerte, atruena, más bajo, más flojo, menos volumen → baja el volumen
@@ -35,13 +43,14 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 
 ## Dividir y unir
 - pártelo, párteme, parte el audio, parte este audio, parte esto, divídelo, divídeme, sepáralo, separa, trocéalo, trocea, haz trozos, trínchalo, córtalo en, córtalo por, corta el audio en, corta el audio por, corta en, corta por → divide
+- fragmentos, pedazos, cachos, secciones, segmentos → trozos
 - a la mitad, por la mitad, por el medio, por en medio, en mitades, en dos mitades, en dos partes iguales → por la mitad
 - pon primero, pon antes → une primero
 - junta, júntalos, júntame, únelos, úneme, unir, pega, pégalos, empalma, concatena, encadena → une
 - mézclalos, mézclame, superpón, a la vez, al mismo tiempo, por encima, de fondo → mezcla
 
 ## Convertir y transcribir
-- pásalo a, pásamelo a, pasa a, me lo dejas en, déjamelo en, déjalo en, guárdamelo en, guárdalo en, lo quiero en, lo necesito en, necesito esto en, quiero esto en, exporta a, expórtalo a, ponlo en, conviértelo a, conviértelo en, conviértemelo a, sácalo en → convierte a
+- me lo das en, dámelo en, me lo pasas a, que quede en, pásalo a, pásamelo a, pasa a, me lo dejas en, déjamelo en, déjalo en, guárdamelo en, guárdalo en, lo quiero en, lo necesito en, necesito esto en, quiero esto en, exporta a, expórtalo a, ponlo en, conviértelo a, conviértelo en, conviértemelo a, sácalo en → convierte a
 - pásame a texto, pásalo a texto, pasa a texto, a texto, por escrito, escribe lo que dicen, escribe lo que dice, escribe lo que se oye, escribe lo que se dice, saca la transcripción, saca el texto, sácame el texto, transcríbeme, transcríbelo, transcripción, qué dicen, qué dice → transcribe
 
 ## Consultas

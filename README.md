@@ -27,7 +27,7 @@ Qwen3-TTS, MeloTTS, OpenVoice y faster-whisper siguen siendo componentes opciona
 - **Botón de asistente** flotante, abajo a la derecha. Muestra «!» cuando Voxi espera tu permiso y un anillo que gira mientras trabaja.
 - **Animaciones con sentido**: cada gesto se hace una vez y Voxi se queda en la pose final (escuchar, pensar, avisar, celebrar, dormirse). Solo «trabajando» y «hablando» se repiten, y solo mientras dura la acción. Al cambiar de estado hace el gesto de salida (por ejemplo, despertarse al revés de dormirse).
 - Modelo local con llama.cpp + Qwen3, como Qbit. También puede usar cualquier servidor compatible con OpenAI con `VOXI_LLAMA_URL`.
-- Usa las 20 herramientas MCP de Voice Studio y las de otros servidores MCP. Lo que solo lee se ejecuta solo; antes de crear archivos te pide permiso; no puede borrar proyectos.
+- Usa las 21 herramientas MCP de Voice Studio y las de otros servidores MCP. Lo que solo lee se ejecuta solo; antes de crear archivos te pide permiso; no puede borrar proyectos.
 
 ## Desarrollo
 

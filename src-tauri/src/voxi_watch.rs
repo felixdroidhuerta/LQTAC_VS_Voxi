@@ -29,8 +29,15 @@ fn steps_of(op: &str, p: &Value) -> (Vec<Value>, Vec<&'static str>) {
             for [a, b] in cuts { steps.push(if a < 0.05 { step("trim_start", json!(round(b))) } else if b > duration - 0.05 { step("trim_end", json!(round(duration - a))) } else { step("cut", json!(format!("{}-{}", round(a), round(b)))) }); }
             let volume = p["volume"].as_f64().unwrap_or(0.0);
             if volume.abs() >= 0.01 { steps.push(step("volume", json!(volume))); }
-            for (id, flag) in [("radio", "radio_enabled"), ("echo", "echo_enabled"), ("robot", "robot_enabled"), ("bitcrusher", "crusher_enabled"), ("warm", "")] { if p["effect"] == id || p["fx"][flag] == true { steps.push(step("effect", json!(id))); } }
-            if p["fx"]["eq_enabled"] == true { lost.push("el ecualizador"); }
+            let fx = &p["fx"];
+            let extra = |mut s: Value, keys: &[(&str, f64)]| { for (key, usual) in keys { if let Some(v) = fx[*key].as_f64().or_else(|| fx[*key].as_str().and_then(|t| t.parse().ok())).filter(|v| v != usual) { s[*key] = json!(v); } } s };
+            for (id, flag) in [("radio", "radio_enabled"), ("echo", "echo_enabled"), ("robot", "robot_enabled"), ("bitcrusher", "crusher_enabled"), ("warm", "")] { if p["effect"] == id || p["fx"][flag] == true {
+                let own: &[(&str, f64)] = match id { "echo" => &[("intensity", 100.0), ("echo_delay", 650.0)], "bitcrusher" => &[("intensity", 100.0), ("bits", 4.0)], _ => &[("intensity", 100.0)] };
+                steps.push(extra(step("effect", json!(id)), own));
+            } }
+            let bands: serde_json::Map<String, Value> = if fx["eq_enabled"] == true { fx["eq_bands"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), json!(v.as_f64().or_else(|| v.as_str().and_then(|t| t.parse().ok())).filter(|v: &f64| v.abs() >= 0.1)?)))).collect() } else { Default::default() };
+            let eq = extra(json!({ "kind": "eq", "value": null, "bands": bands }), &[("metal", 0.0)]);
+            if !bands.is_empty() || !eq["metal"].is_null() { steps.push(eq); }
         }
         "audio:convert" => steps.push(step("convert", p["profile"].clone())),
         "stt:transcribe" => steps.push(step("transcribe", Value::Null)),
@@ -43,28 +50,25 @@ fn steps_of(op: &str, p: &Value) -> (Vec<Value>, Vec<&'static str>) {
             s["rate"] = json!(rate);
             steps.push(s);
         }
-        "audio:split" => lost.push("dividir"),
-        "audio:merge" => lost.push("unir audios"),
+        "audio:split" => {
+            let points: Vec<f64> = p["split_points"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+            let duration = p["duration"].as_f64().unwrap_or(0.0);
+            // Si las partes son iguales, se repite así con un audio de otra duración.
+            let same = |list: Vec<f64>| list.len() == points.len() && list.iter().zip(&points).all(|(a, b)| (a - b).abs() < duration * 0.02);
+            let count = points.len() + 1;
+            if points.is_empty() { return (steps, lost); }
+            steps.push(step("split", json!(if same(crate::voxi_steps::split_points(&format!("{count} partes"), duration)) { format!("{count} partes") } else { points.iter().map(|p| round(*p).to_string()).collect::<Vec<_>>().join("; ") })));
+        }
+        "audio:merge" => { let mut s = step("merge", json!(p["mode"].as_str().filter(|m| ["mix", "stereo"].contains(m)).unwrap_or("append"))); s["files"] = p["input_paths"].clone(); steps.push(s); }
+        "audio:idtag" => {
+            let tags: serde_json::Map<String, Value> = p["tags"].as_object().into_iter().flatten().filter(|(k, v)| crate::voxi_steps::tag_name(k) != k.as_str() && v.as_str().is_some_and(|t| !t.trim().is_empty())).map(|(k, v)| (k.clone(), v.clone())).collect();
+            if !tags.is_empty() { let mut s = step("tags", Value::Null); s["tags"] = Value::Object(tags); steps.push(s); }
+            if p["cover_path"].as_str().is_some_and(|c| !c.is_empty()) { lost.push("la carátula"); }
+        }
         _ => {}
     }
     (steps, lost)
 }
-/// El paso dicho con palabras que Voxi entiende sin el modelo.
-fn in_words(step: &Value) -> Option<String> {
-    let n = step["value"].as_f64().unwrap_or(0.0);
-    let text = step["value"].as_str().unwrap_or("");
-    match step["kind"].as_str()? {
-        "effect" => voxi_guide::in_words("voice_render_audio", &json!({ "effect": text })),
-        "volume" => voxi_guide::in_words("voice_render_audio", &json!({ "volume": n })),
-        "convert" => voxi_guide::in_words("voice_convert_audio", &json!({ "profile": text })),
-        "transcribe" => Some("transcribe".into()),
-        "trim_start" => Some(format!("quita los primeros {n} segundos")),
-        "trim_end" => Some(format!("quita los últimos {n} segundos")),
-        "cut" => text.split_once('-').map(|(a, b)| format!("quita del segundo {a} al {b}")),
-        _ => None,
-    }
-}
-
 impl Watch {
     pub fn new(said: &str) -> Watch { Watch { said: said.trim().to_string(), steps: Vec::new(), lost: Vec::new() } }
     /// Apunta lo que se acaba de hacer y devuelve cómo contarlo.
@@ -81,7 +85,7 @@ impl Watch {
         let lost = if self.lost.is_empty() { String::new() } else { format!(" No puedo apuntar {}: tendrás que hacerlo tú.", self.lost.join(" ni ")) };
         if self.steps.is_empty() { return json!({ "reply": format!("No he visto ningún paso que pueda repetir.{lost}"), "pending": null }); }
         if let ([step], true) = (self.steps.as_slice(), self.lost.is_empty()) {
-            if let Some((from, to)) = in_words(step).and_then(|w| voxi_guide::lesson(&self.said, &w, own)) {
+            if let Some((from, to)) = crate::voxi_steps::in_words(step).and_then(|w| voxi_guide::lesson(&self.said, &w, own)) {
                 return json!({ "reply": format!("He visto esto: {}.", label(step)), "pending": null, "lesson": { "from": from, "to": to } });
             }
         }
@@ -94,7 +98,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fx() -> Value { json!({ "intensity": 50, "radio_enabled": false, "eq_enabled": false }) }
+    fn fx() -> Value { json!({ "intensity": 100, "radio_enabled": false, "eq_enabled": false }) }
     #[test]
     fn un_paso_es_una_expresion_y_varios_un_proceso() {
         let mut one = Watch::new("déjamelo niquelado");
@@ -112,10 +116,22 @@ mod tests {
         assert!(r["lesson"].is_null());
     }
     #[test]
+    fn aprende_el_ecualizador_y_las_demas_herramientas() {
+        let mut w = Watch::new("ponlo como en la tele");
+        assert_eq!(w.note("audio:render", &json!({ "duration": 9.0, "volume": 0, "effect": "none", "fx": { "intensity": 100, "eq_enabled": true, "eq_bands": { "eq_60": 5, "eq_170": 5, "eq_310": 5, "eq_600": 0, "eq_3000": -2 } } })), ["Ecualizar: sube los graves 5 dB, baja la banda de 3000 Hz 2 dB"]);
+        assert_eq!(w.finish(&[])["lesson"], json!({ "from": "ponlo como en la tele", "to": "sube los graves 5 dB y baja la banda de 3000 Hz 2 dB" }));
+        let mut w = Watch::new("la de siempre");
+        w.note("audio:merge", &json!({ "input_paths": ["/x/a.wav", "/x/b.wav"], "mode": "append" }));
+        w.note("audio:render", &json!({ "fx": { "echo_enabled": true, "intensity": 40, "echo_delay": 300 } }));
+        w.note("audio:split", &json!({ "split_points": [10, 20], "duration": 30 }));
+        w.note("audio:idtag", &json!({ "tags": { "title": "Hola", "album": "" } }));
+        assert_eq!(w.finish(&[])["process"]["steps"], json!([{ "kind": "merge", "value": "append", "files": ["/x/a.wav", "/x/b.wav"] }, { "kind": "effect", "value": "echo", "intensity": 40.0, "echo_delay": 300.0 }, { "kind": "split", "value": "3 partes" }, { "kind": "tags", "value": null, "tags": { "title": "Hola" } }]));
+    }
+    #[test]
     fn dice_lo_que_no_puede_repetir() {
-        let mut w = Watch::new("trocea");
-        assert_eq!(w.note("audio:split", &json!({})), ["Esto no lo puedo repetir: dividir"]);
-        assert!(w.finish(&[])["reply"].as_str().unwrap().contains("No puedo apuntar dividir"));
+        let mut w = Watch::new("la portada");
+        assert_eq!(w.note("audio:idtag", &json!({ "cover_path": "/x/foto.jpg", "tags": { "title": "" } })), ["Esto no lo puedo repetir: la carátula"]);
+        assert!(w.finish(&[])["reply"].as_str().unwrap().contains("No puedo apuntar la carátula"));
         let mut w = Watch::new("la cuña");
         w.note("voice:generate", &json!({ "engine": "edge", "voice": "es-ES-AlvaroNeural", "rate": "+10%", "text": "secreto" }));
         let r = w.finish(&[]);

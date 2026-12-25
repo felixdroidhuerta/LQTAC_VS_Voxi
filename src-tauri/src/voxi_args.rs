@@ -369,6 +369,13 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, file
             // Lo que ha dicho la persona manda sobre lo que ha puesto el modelo.
             match format("", raw).or_else(|| format(a["profile"].as_str().unwrap_or(""), "")) { Some(f) => a["profile"] = json!(f), None => return err(format!("¿A qué formato lo quieres? Puedo usar: {}.", crate::audio::PROFILES.join(", "))) }
         }
+        "voice_write_tags" => {
+            a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
+            let tags: serde_json::Map<String, Value> = a["tags"].as_object().into_iter().flatten().filter(|(k, v)| crate::voxi_steps::tag_name(k) != k.as_str() && v.as_str().is_some_and(|t| !t.trim().is_empty())).map(|(k, v)| (k.clone(), v.clone())).collect();
+            if tags.is_empty() { return err("¿Qué escribo? Por ejemplo «título: Cuña de Navidad, artista: LQTAC»."); }
+            // Como en la pestaña IDTAG: en el mismo archivo.
+            a = json!({ "input_path": a["input_path"], "tags": tags, "in_place": true });
+        }
         "voice_split_audio" => {
             a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let points: Vec<f64> = match &a["split_points"] { Value::Array(l) => l.iter().filter_map(number).collect(), v => number(v).into_iter().collect() };
@@ -384,22 +391,38 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, file
         "voice_render_audio" => {
             a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let duration = crate::audio::duration(&engine.layout, Path::new(a["input_path"].as_str().unwrap())).await;
+            // Lo que ha dicho la persona, con sus ajustes: el modelo no conoce el ecualizador ni las bandas.
+            let read = crate::voxi_steps::read(raw, &files.attached, false);
+            let (mut fx, mut spoken, mut equalized) = (serde_json::Map::new(), Vec::new(), false);
+            for step in &read.steps {
+                let value = step["value"].as_str().unwrap_or("");
+                let n = step["value"].as_f64().unwrap_or(0.0);
+                match step["kind"].as_str().unwrap_or("") {
+                    "effect" | "eq" => { equalized |= step["kind"] == "eq"; if let Some(o) = crate::voxi_steps::effect_args(step)["fx"].as_object() { fx.extend(o.clone()); } }
+                    "trim_start" => spoken.push([0.0, n]),
+                    "trim_end" => spoken.push([(duration - n).max(0.0), duration]),
+                    "cut" => if let Some([x, y]) = value.split_once('-').and_then(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?])) { spoken.push([x, y]); },
+                    "keep" => if let Some([x, y]) = crate::voxi_steps::keep_span(value, duration) { spoken.extend([[0.0, x], [y, duration]].into_iter().filter(|[x, y]| y - x > 0.01)); },
+                    _ => {}
+                }
+            }
+            if fx.is_empty() { a.as_object_mut().unwrap().remove("fx"); } else { a["fx"] = Value::Object(fx); }
             let hints = format!("{said} {}", plain(&engine.voxi.memory.instructions()));
             let given = if said.chars().any(|c| c.is_ascii_digit()) && has(&said, &REMOVE) { cuts(&a["cuts"]) } else { None };
-            match spoken_cut(raw, duration).filter(|_| has(&said, &REMOVE)).map(|c| vec![c]).or(given) {
+            match (!spoken.is_empty()).then_some(spoken).or_else(|| spoken_cut(raw, duration).filter(|_| has(&said, &REMOVE)).map(|c| vec![c])).or(given) {
                 Some(c) if c.iter().any(|[s, _]| *s >= duration) => return err(format!("El audio dura {duration:.1} segundos y ese tramo queda fuera.")),
                 Some(c) if !c.is_empty() => a["cuts"] = json!(c),
                 _ => { a.as_object_mut().unwrap().remove("cuts"); }
             }
             let (up, down) = (has(&said, &UP) || mentions(&said, "mas alto"), has(&said, &DOWN));
-            if mentions(&said, "volumen") || up || down {
+            if read.steps.iter().any(|s| s["kind"] == "volume") || (!equalized && (mentions(&said, "volumen") || up || down)) {
                 let v = volume_said(raw).or_else(|| number(&a["volume"]).filter(|n| *n != 0.0)).unwrap_or(20.0).abs();
                 a["volume"] = json!((if down && !up { -v } else { v }).clamp(-90.0, 100.0));
             } else { a.as_object_mut().unwrap().remove("volume"); }
             let effect = effect_in(&said).or_else(|| effect_in(&hints).filter(|e| a["effect"] == *e)).unwrap_or("none");
             a["effect"] = json!(effect);
             a["duration"] = json!(duration);
-            if a["cuts"].is_null() && effect == "none" && a["volume"].as_f64().unwrap_or(0.0).abs() < 0.01 { return err("¿Qué quieres cambiar? Puedo quitar un tramo, ajustar el volumen o poner un efecto: radio, eco, robot, bitcrusher o cálida."); }
+            if a["cuts"].is_null() && effect == "none" && a["volume"].as_f64().unwrap_or(0.0).abs() < 0.01 && a["fx"].is_null() { return err("¿Qué quieres cambiar? Puedo quitar un tramo, ajustar el volumen, subir o bajar graves, medios y agudos, o poner un efecto: radio, eco, robot, bitcrusher o cálida."); }
         }
         "voice_merge_audio" => {
             let given = a["input_paths"].as_array().cloned().unwrap_or_default();

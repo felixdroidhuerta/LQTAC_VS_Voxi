@@ -20,6 +20,12 @@ No pongas effect ni volume. No es voice_split_audio, que parte el audio en vario
 ## Efectos
 Palabras: efecto, radio, eco, robot, bitcrusher, cálida
 Herramienta voice_render_audio: cambia cómo suena un audio que ya existe. En effect: radio (radio o teléfono), echo (eco, cueva), robot, bitcrusher (videojuego antiguo) o warm (cálida). No pongas cuts ni volume si no los piden.
+Se puede decir la intensidad (de 0 a 150 por ciento), el retardo del eco (de 20 a 1600 ms), los bits del bitcrusher (de 3 a 16) y el brillo metálico en dB.
+
+## Ecualizador
+Palabras: ecualiza, ecualizador, graves, medios, agudos, banda, hz, db
+Herramienta voice_render_audio, sin effect ni volume: las bandas las pone el programa con lo que ha dicho la persona. Hay ocho, de 60 a 12000 Hz, y cada una sube o baja hasta 12 dB. Graves: 60, 170 y 310 Hz. Medios: 600, 1000 y 3000 Hz. Agudos: 6000 y 12000 Hz.
+Para que la voz se entienda mejor se sube la de 3000 Hz. Para más cuerpo, los graves. Si suena a lata o chirría, se bajan los agudos.
 
 ## Volumen
 Palabras: volumen
@@ -42,6 +48,14 @@ Para centralitas: ulaw_8k, alaw_8k, sln_8k, sln16; asterisk_pack crea todos los 
 ## Transcribir
 Palabras: transcribe, texto, whisper, traduce
 Herramienta voice_transcribe: pasa a texto lo que se habla en un audio. En engine: whispercpp o fasterwhisper; whispercpp si no dicen otro. En language: auto, o el idioma con dos letras. Con translate true lo traduce al inglés.
+
+## Etiquetas
+Palabras: título, artista, álbum, género, etiquetas, metadatos, idtag
+Herramienta voice_write_tags: escribe las etiquetas de un audio en el mismo archivo. En tags van title, artist, album, genre, date y comment; solo las que pidan, con sus palabras exactas.
+
+## Varios pasos
+Palabras: luego, después, además
+Si piden varias cosas seguidas («quita los 2 primeros segundos, ponle eco y pásalo a mp3»), se hacen en ese orden y cada una sobre el resultado de la anterior.
 
 ## Perfiles de voz
 Palabras: perfiles, clona, crea un perfil, qwen3

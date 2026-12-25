@@ -66,7 +66,7 @@
     showScreen('generation'); window.openVoxi();
     await wait(1500); await step('03-voxi-saludo');
     document.querySelector('#voxi-input').value = '¿Cuánto dura el audio activo? Analízalo'; document.querySelector('#voxi-form').requestSubmit();
-    await until(() => document.querySelectorAll('#voxi-log .bot').length >= 2 && !document.querySelector('#voxi-input').disabled);
+    await until(() => document.querySelectorAll('#voxi-log .bot').length >= 2 && document.querySelector('#voxi-form [type="submit"]').textContent === 'Enviar');
     await wait(1200); await step('04-voxi-analiza');
     document.querySelector('#voxi-input').value = 'Convierte el audio activo a WAV de 16 kHz'; document.querySelector('#voxi-form').requestSubmit();
     await until(() => !!document.querySelector('.voxi-card'));
@@ -119,6 +119,13 @@
     const kept = currentProject.takes.length; await ask('guarda el proyecto como Desde Voxi'); await row('Proyecto «Desde Voxi» guardado'); check('guarda el proyecto desde el chat', /Desde.Voxi\.tacvs$/.test(currentProjectFilePath || '') && $1('#project-name-input').value === 'Desde Voxi');
     await ask('empieza un proyecto nuevo'); await row('Proyecto nuevo.'); const empty = currentProject.takes.length;
     await ask('abre el proyecto Desde Voxi'); await row('Proyecto «Desde Voxi» abierto'); await wait(500); check(`abre el proyecto desde el chat (${kept} · ${empty} · ${currentProject.takes.length})`, kept > 0 && empty === 0 && currentProject.takes.length === kept); await step('12b-voxi-proyectos');
+    // El cuadro de texto no se bloquea: ni mientras el modelo piensa ni con una tarjeta sin contestar.
+    const field = $1('#voxi-input'), send = $1('#voxi-form [type="submit"]'), free = () => until(() => send.textContent === 'Enviar', 8000);
+    await free(); await ask('¿Por qué se cuelga?'); await wait(1500); field.value = 'sigo escribiendo'; await ask('sigo escribiendo'); check(`se puede escribir mientras trabaja (${field.placeholder})`, !field.disabled && send.textContent === 'Parar' && field.value === 'sigo escribiendo' && /\d+ s$/.test(field.placeholder)); await step('13-voxi-parar');
+    send.click(); await until(() => bots().at(-1) === 'Vale, lo dejo.', 4000); check('se puede parar', bots().at(-1) === 'Vale, lo dejo.' && await free() && field.value === 'sigo escribiendo');
+    await ask('ponle efecto radio'); await until(() => !!$1('.voxi-card')); await free(); check(`con una tarjeta se puede escribir (${field.placeholder})`, !field.disabled && document.activeElement === field); await step('13b-voxi-tarjeta');
+    const talk = bots().length; await ask('¿Qué motores tengo?'); await until(() => bots().length > talk); await free(); check('pedir otra cosa retira la tarjeta', !$1('.voxi-card') && [...document.querySelectorAll('#voxi-log .tool')].some(n => n.textContent.startsWith('Sin hacer: ')));
+    await ask('ponle efecto radio'); await until(() => !!$1('.voxi-card')); await free(); await ask('no'); await until(() => bots().at(-1).startsWith('Vale, no lo hago')); await free(); check('contesta a la tarjeta escribiendo', !$1('.voxi-card') && bots().at(-1).startsWith('Vale, no lo hago'));
     const ok = processOk && filesOk && memoryOk && playerOk && checks.every(([, value]) => value) && document.querySelectorAll('.voxi-audio').length === 3 && document.querySelector('.voxi-audio span').textContent.includes('voz_de_prueba_convertido');
     if (!ok) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA el final: ${[processOk, filesOk, memoryOk, playerOk]} ${checks.filter(([, value]) => !value).map(([name]) => name)} · ${[...document.querySelectorAll('.voxi-audio span')].map(span => span.textContent)}` });
     await step(ok ? 'OK' : 'FALLO');

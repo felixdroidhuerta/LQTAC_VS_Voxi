@@ -1,5 +1,5 @@
 """llama-server simulado para la prueba de interfaz: /health y /v1/chat/completions con llamadas previsibles."""
-import json, re, sys
+import json, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(BaseHTTPRequestHandler):
@@ -23,6 +23,8 @@ class Handler(BaseHTTPRequestHandler):
         last = messages[-1]
         user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         audio = (re.search(r"audio activo = (.+?)(?: · |$)", user, re.M) or [None, None])[1]
+        if "se cuelga" in user:
+            time.sleep(60)
         if last["role"] == "tool":
             previous = messages[-2].get("tool_calls", [{}])[0].get("function", {}).get("name", "")
             if "convert" in previous:

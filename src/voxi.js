@@ -211,19 +211,24 @@
     if (!pending.destructive && !pending.process && pending.name !== 'voice_profile_from_audio') { remember.innerHTML = '<input type="checkbox"> No preguntar más en esta conversación'; }
     const no = document.createElement('button'); no.type = 'button'; no.className = 'secondary-button small'; no.textContent = 'No';
     const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'primary-button small'; yes.textContent = 'Hacer';
-    const answer = approve => {
+    // `other`: ha pedido otra cosa sin contestar, y el programa ya retira lo propuesto.
+    const answer = (approve, other = false) => {
+      if (asked !== answer) return;
+      asked = null;
       const name = rename?.querySelector('input').value.trim();
       if (pending.process && name) pending.summary += ` · Perfil: «${name}»`;
       else if (name && name !== pending.rename) pending.summary = pending.summary.replace(`«${pending.rename}»`, `«${name}»`);
       yes.disabled = no.disabled = true;
       // La tarjeta se queda como registro de una línea de lo que se autorizó.
-      card.replaceWith(Object.assign(document.createElement('div'), { className: 'tool ' + (approve ? 'ok' : 'fail'), textContent: (approve ? 'Autorizado: ' : 'Rechazado: ') + pending.summary }));
+      card.replaceWith(Object.assign(document.createElement('div'), { className: 'tool ' + (approve ? 'ok' : 'fail'), textContent: (approve ? 'Autorizado: ' : other ? 'Sin hacer: ' : 'Rechazado: ') + pending.summary }));
+      if (other) return;
       run(() => window.voxi.confirm({ id: pending.id, approve, name, remember: !!remember.querySelector('input')?.checked }), approve ? 'procesando' : 'pensando');
     };
     yes.onclick = () => answer(true); no.onclick = () => answer(false);
     row.append(remember, no, yes); card.append(text, ...(rename ? [rename] : []), detail, row); log.append(card); scroll();
     setSprite('aviso');
-    yes.focus();
+    asked = answer;
+    input.focus(); // No el botón: quien esté escribiendo aceptaría sin querer con la barra espaciadora.
   }
   function installCard() {
     const box = document.createElement('div'); box.className = 'voxi-install';
@@ -245,27 +250,43 @@
   }
   player.addEventListener('ended', () => setSprite(restingSprite()));
 
-  function setWorking(value) { working = value; input.disabled = value; form.querySelector('[type="submit"]').disabled = value; }
+  // El cuadro de texto no se bloquea nunca: mientras trabaja se puede ir escribiendo, y el botón pasa a ser «Parar».
+  const submit = form.querySelector('[type="submit"]');
+  let turn = 0, asked = null, clockTimer = null;
+  function setWorking(value) {
+    working = value; submit.textContent = value ? 'Parar' : 'Enviar'; submit.classList.toggle('stop', value);
+    clearInterval(clockTimer);
+    input.placeholder = value ? 'Estoy con lo anterior…' : asked ? 'Responde sí o no, o pide otra cosa' : 'Escribe a Voxi…';
+    // Con el modelo en un equipo lento puede tardar un minuto o más: que se vea que sigue en marcha.
+    const since = Date.now();
+    if (value) clockTimer = setInterval(() => { input.placeholder = `Estoy con lo anterior… ${Math.round((Date.now() - since) / 1000)} s`; }, 1000);
+  }
   async function run(task, sprite = 'pensando') {
+    const mine = ++turn;
     setWorking(true); setSprite(sprite);
     try {
       const result = await task();
+      if (mine !== turn) return; // Se ha empezado otra conversación.
+      if (result.cancelled) for (const [name, row] of toolRows) { row.className = 'tool fail'; row.textContent += ' · parado'; toolRows.delete(name); }
       for (const warning of result.warnings || []) note('Servidor MCP no disponible: ' + warning);
       if (result.pending) { pendingCard(result.pending); return; }
       if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: Math.min(4200, 900 + result.reply.length * 28) }); speak(result.reply); }
-      if (result.project) await projectTask(result.project);
+      if (result.project) { setWorking(false); await projectTask(result.project); }
       if (result.lesson) lessonCard(result.lesson);
       if (result.watching) showWatch(); else if (watchCard && (result.lesson || result.process)) { watchCard.remove(); watchCard = null; }
       if (result.doubt) offerWatch(result.doubt);
       if (result.process) openProcesses(result.process);
     } catch (error) {
+      if (mine !== turn) return;
       bubble('bot error', error.message);
       setSprite('error', 'Algo ha fallado', { settle: 5000 });
       if (/no está instalada/.test(error.message)) installCard();
     } finally {
-      await refreshStatus();
-      setWorking(!!status?.paused);
-      if (!status?.paused) input.focus();
+      if (mine === turn) {
+        setWorking(false);
+        if (!asked && !document.querySelector('dialog[open]')) input.focus();
+        await refreshStatus();
+      }
     }
   }
 
@@ -307,15 +328,24 @@
     if (ready && type === 'drop') attach(paths);
   });
 
+  function stop() { setSprite(sprite, 'Parando…'); window.voxi.cancel().catch(() => {}); }
   form.addEventListener('submit', event => {
     event.preventDefault();
-    const text = input.value.trim(); if (!text || working) return;
+    const text = input.value.trim();
+    if (working) { if (event.submitter === submit) stop(); else if (text) setSprite(sprite, 'Lo tengo escrito. Espera o pulsa «Parar».'); return; }
+    if (!text) return;
     input.value = ''; const said = bubble('user', text);
+    if (asked) {
+      const plain = text.toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '').trim();
+      if (/^(si|vale|ok|si hazlo|hazlo|hacer|adelante|de acuerdo|confirmo|si por favor)$/.test(plain)) return asked(true);
+      if (/^(no|no gracias|no lo hagas|cancela|cancelar|dejalo|mejor no)$/.test(plain)) return asked(false);
+      asked(false, true);
+    }
     if (files.length) said.append(Object.assign(document.createElement('small'), { textContent: '📎 ' + files.map(file => file.name).join(', ') }));
     const context = { files: files.map(file => file.path), audioPath: typeof currentAudioPath === 'string' ? currentAudioPath : null, screen: typeof currentScreen === 'string' ? currentScreen : null, project: document.querySelector('#project-name-input')?.value || null };
     run(() => window.voxi.send({ text, context }));
   });
-  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); } });
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); } });
   input.addEventListener('input', () => { if (!working && status?.installed) setSprite(input.value ? 'escuchando' : 'idle'); });
 
   window.voxi.onEvent(data => {
@@ -362,7 +392,7 @@
   window.VoxiAssistant = Object.freeze({ setState: name => setSprite(name), open, close });
   launcher.addEventListener('click', () => panel.classList.contains('open') ? close() : open());
   q('#voxi-close').onclick = close;
-  q('#voxi-new').onclick = async () => { await window.voxi.reset(); files = []; renderFiles(); log.replaceChildren(); greeted = false; setWorking(false); open(); };
+  q('#voxi-new').onclick = async () => { turn++; asked = null; toolRows.clear(); await window.voxi.reset(); files = []; renderFiles(); log.replaceChildren(); greeted = false; setWorking(false); open(); };
   q('#voxi-speak').onclick = async () => { await window.voxi.saveSettings({ speak: !status?.settings?.speak }); await refreshStatus(); note(status.settings.speak ? 'Leeré mis respuestas en voz alta.' : 'Dejo de leer en voz alta.'); };
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && panel.classList.contains('open') && !document.querySelector('dialog[open]')) close(); });
   window.voxiScreenChanged = () => {};

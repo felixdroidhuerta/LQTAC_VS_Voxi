@@ -81,6 +81,7 @@
     stop: () => call('voxi:stop'),
     send: payload => call('voxi:send', payload),
     confirm: payload => call('voxi:confirm', payload),
+    cancel: () => call('voxi:cancel'),
     reset: () => call('voxi:reset'),
     saveSettings: patch => call('voxi:saveSettings', patch),
     servers: () => call('voxi:servers'),

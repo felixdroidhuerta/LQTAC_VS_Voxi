@@ -20,6 +20,8 @@ use std::time::Duration;
 
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 
+/// Lo máximo que se espera una respuesta del modelo.
+const ANSWER_LIMIT: Duration = Duration::from_secs(300);
 const MAX_ROUNDS: usize = 6;
 const RESULT_LIMIT: usize = 1800;
 const ADAPT: &str = "voice_adapt_profile_to_qwen";
@@ -72,6 +74,10 @@ struct Paused { id: String, calls: Vec<Call>, index: usize, rounds: usize, tools
 #[derive(Default)]
 struct Server { child: Option<tokio::process::Child>, port: u16, state: String, error: String }
 
+/// Marca a Voxi como ocupada y la suelta siempre, también si la petición se para a medias.
+struct Busy<'a>(&'a AtomicBool);
+impl Drop for Busy<'_> { fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); } }
+
 pub struct Voxi {
     root: PathBuf,
     data: PathBuf,
@@ -81,6 +87,8 @@ pub struct Voxi {
     paused: Mutex<Option<Paused>>,
     allow: Mutex<HashSet<String>>,
     busy: AtomicBool,
+    /// Avisa a la petición en marcha de que la persona la ha parado.
+    cancel: tokio::sync::Notify,
     external: tokio::sync::Mutex<HashMap<String, Arc<McpClient>>>,
     toolset: tokio::sync::Mutex<Option<Arc<Toolset>>>,
     pub memory: Memory,
@@ -103,7 +111,7 @@ fn base_name(p: &Value) -> String { Path::new(p.as_str().unwrap_or("?")).file_na
 
 impl Voxi {
     pub fn new(layout: &crate::paths::Layout) -> Voxi {
-        Voxi { root: layout.voxi_root.clone(), data: layout.voxi_data.clone(), server: Mutex::new(Server { state: "stopped".into(), ..Default::default() }), starting: tokio::sync::Mutex::new(()), messages: Mutex::new(Vec::new()), paused: Mutex::new(None), allow: Mutex::new(HashSet::new()), busy: AtomicBool::new(false), external: tokio::sync::Mutex::new(HashMap::new()), toolset: tokio::sync::Mutex::new(None), memory: Memory::new(&layout.voxi_data), processes: Processes::new(&layout.voxi_data), turn: Mutex::new(Default::default()), edge_names: tokio::sync::Mutex::new(Vec::new()), raw: Mutex::new(String::new()), doubt: Mutex::new(None), explained: Mutex::new(None), lesson: Mutex::new(None), watch: Mutex::new(None) }
+        Voxi { root: layout.voxi_root.clone(), data: layout.voxi_data.clone(), server: Mutex::new(Server { state: "stopped".into(), ..Default::default() }), starting: tokio::sync::Mutex::new(()), messages: Mutex::new(Vec::new()), paused: Mutex::new(None), allow: Mutex::new(HashSet::new()), busy: AtomicBool::new(false), cancel: tokio::sync::Notify::new(), external: tokio::sync::Mutex::new(HashMap::new()), toolset: tokio::sync::Mutex::new(None), memory: Memory::new(&layout.voxi_data), processes: Processes::new(&layout.voxi_data), turn: Mutex::new(Default::default()), edge_names: tokio::sync::Mutex::new(Vec::new()), raw: Mutex::new(String::new()), doubt: Mutex::new(None), explained: Mutex::new(None), lesson: Mutex::new(None), watch: Mutex::new(None) }
     }
 
     /// Nombres de las voces de Edge, consultados una vez por sesión. Sin conexión quedan las españolas y mexicanas habituales.
@@ -137,10 +145,17 @@ impl Voxi {
 
     fn base_url(&self) -> String { Self::remote_url().unwrap_or_else(|| format!("http://127.0.0.1:{}", self.server.lock().unwrap().port)) }
 
+    fn running(&self) -> bool {
+        let mut s = self.server.lock().unwrap();
+        s.state == "ready" && (Self::remote_url().is_some() || s.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))))
+    }
+
     pub async fn start(&self, http: &reqwest::Client) -> R<Value> {
         if Self::remote_url().is_some() { self.server.lock().unwrap().state = "ready".into(); return Ok(json!({ "state": "ready" })); }
         let _guard = self.starting.lock().await;
-        if self.server.lock().unwrap().state == "ready" { return Ok(json!({ "state": "ready" })); }
+        // Puede haberse cerrado por su cuenta (falta de memoria, antivirus…): entonces se arranca otra vez.
+        if self.running() { return Ok(json!({ "state": "ready" })); }
+        self.stop();
         let (info, runtime, model) = self.manifest().ok_or("La IA de Voxi no está instalada. Instálala en Configuración → Componentes.")?;
         let (runtime, model) = match (runtime, model) { (Some(r), Some(m)) => (r, m), _ => return err("La IA de Voxi no está instalada. Instálala en Configuración → Componentes.") };
         let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| e.to_string())?;
@@ -148,7 +163,9 @@ impl Voxi {
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).clamp(2, 8).to_string();
         let mut cmd = tokio::process::Command::new(&runtime);
         cmd.args(["-m", &model.to_string_lossy(), "--host", "127.0.0.1", "--port", &port.to_string(), "-c", &context, "-np", "1", "-t", &threads, "--jinja", "--no-webui"])
-            .current_dir(runtime.parent().unwrap()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+            .current_dir(runtime.parent().unwrap()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(self.engine_log()).kill_on_drop(true)
+            // Por defecto puede guardar en memoria hasta 8 GB de conversaciones anteriores, que aquí no se usan.
+            .env("LLAMA_ARG_CACHE_RAM", "0");
         crate::util::no_window(&mut cmd);
         let child = cmd.spawn().map_err(|e| format!("No se pudo arrancar el motor de Voxi: {e}"))?;
         { let mut s = self.server.lock().unwrap(); s.child = Some(child); s.port = port; s.state = "starting".into(); s.error.clear(); }
@@ -164,6 +181,14 @@ impl Voxi {
         }
         self.server.lock().unwrap().state = "ready".into();
         Ok(json!({ "state": "ready" }))
+    }
+
+    /// Lo que cuenta el motor, para saber por qué se ha parado: `motor.log` y, de la vez anterior, `motor-anterior.log`.
+    fn engine_log(&self) -> Stdio {
+        let path = self.data.join("motor.log");
+        let _ = std::fs::create_dir_all(&self.data);
+        let _ = std::fs::rename(&path, self.data.join("motor-anterior.log"));
+        std::fs::File::create(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
     }
 
     pub fn stop(&self) {
@@ -381,7 +406,7 @@ impl Voxi {
         }
     }
 
-    fn seal_dangling(&self) {
+    fn seal_dangling(&self, reason: &str) {
         *self.paused.lock().unwrap() = None;
         let mut messages = self.messages.lock().unwrap();
         for i in (0..messages.len()).rev() {
@@ -389,7 +414,7 @@ impl Voxi {
             if messages[i]["role"] != "assistant" || !messages[i]["tool_calls"].is_array() { continue; }
             let answered: HashSet<String> = messages[i + 1..].iter().filter(|m| m["role"] == "tool").filter_map(|m| m["tool_call_id"].as_str().map(str::to_string)).collect();
             let missing: Vec<String> = messages[i]["tool_calls"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str().map(str::to_string)).filter(|id| !answered.contains(id)).collect();
-            for id in missing { messages.push(json!({ "role": "tool", "tool_call_id": id, "content": "No se ha ejecutado por un error." })); }
+            for id in missing { messages.push(json!({ "role": "tool", "tool_call_id": id, "content": reason })); }
             return;
         }
     }
@@ -420,7 +445,17 @@ impl Voxi {
         if let Some(last) = messages.iter_mut().rev().find(|m| m["role"] == "user") { last["content"] = json!(format!("{}{learned}", last["content"].as_str().unwrap_or(""))); }
         let tools: Vec<Value> = toolset.list.iter().filter(|t| t.name != PROCESS).map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.parameters } })).collect();
         let body = json!({ "messages": messages, "tools": tools, "tool_choice": if must_act { "required" } else { "auto" }, "temperature": 0.3, "max_tokens": 700, "cache_prompt": true, "chat_template_kwargs": { "enable_thinking": false } });
-        let response = engine.http.post(format!("{}/v1/chat/completions", self.base_url())).json(&body).timeout(Duration::from_secs(300)).send().await.map_err(|e| format!("El motor de Voxi no responde: {e}"))?;
+        let mut again = true;
+        let response = loop {
+            // Una conexión nueva cada vez: el motor cierra pronto las que no se usan y reutilizarlas falla.
+            let error = match engine.http.post(format!("{}/v1/chat/completions", self.base_url())).header("Connection", "close").json(&body).timeout(ANSWER_LIMIT).send().await { Ok(r) => break r, Err(e) => e };
+            // Si se queda colgado, se cierra para que la siguiente petición empiece con un motor nuevo.
+            self.stop();
+            if error.is_timeout() { return err("He tardado demasiado en pensar la respuesta y lo he dejado. Pídemelo otra vez, con una frase más corta si puedes."); }
+            if !again { return err("Mi motor de IA se ha parado dos veces seguidas. Puede faltar memoria: cierra otros programas y vuelve a pedírmelo."); }
+            again = false;
+            self.start(&engine.http).await?;
+        };
         let ok = response.status().is_success();
         let json: Value = response.json().await.unwrap_or(Value::Null);
         if !ok || !json["choices"].is_array() { return err(format!("El motor de Voxi respondió con un error{}", json["error"]["message"].as_str().map(|m| format!(": {m}")).unwrap_or_default())); }
@@ -565,12 +600,13 @@ impl Voxi {
 
     async fn guarded<F: std::future::Future<Output = R<Value>>>(&self, engine: &Arc<Engine>, emit: &Emit, needs_model: bool, task: F) -> R<Value> {
         if self.busy.swap(true, Ordering::SeqCst) { return err("Voxi todavía está con la petición anterior."); }
+        let busy = Busy(&self.busy);
         let result = async {
-            if needs_model && self.server.lock().unwrap().state != "ready" { emit(json!({ "type": "state", "state": "starting" })); self.start(&engine.http).await?; }
+            if needs_model && !self.running() { emit(json!({ "type": "state", "state": "starting" })); self.start(&engine.http).await?; }
             task.await
         }.await;
-        if result.is_err() { self.seal_dangling(); emit(json!({ "type": "state", "state": "error" })); }
-        self.busy.store(false, Ordering::SeqCst);
+        if result.is_err() { self.seal_dangling("No se ha ejecutado por un error."); emit(json!({ "type": "state", "state": "error" })); }
+        drop(busy);
         result
     }
 
@@ -617,10 +653,24 @@ impl Voxi {
         Ok(self.learned(self.memory.view()))
     }
 
-    pub async fn send(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> { Box::pin(self.reply_to(engine, payload, emit)).await.map(|r| self.with_lesson(r)) }
+    /// Para la petición en marcha. Al soltarla se cierran también los programas que estuviera usando.
+    pub fn cancel(&self) -> Value { self.cancel.notify_waiters(); json!(true) }
+    async fn cancellable(&self, task: std::pin::Pin<Box<dyn std::future::Future<Output = R<Value>> + Send + '_>>) -> R<Value> {
+        let stopped = self.cancel.notified();
+        // Al salir de aquí la petición ya se ha soltado, y con ella la marca de ocupada.
+        let result = tokio::select! { r = task => Some(r), _ = stopped => None };
+        match result {
+            Some(r) => r.map(|r| self.with_lesson(r)),
+            None => { self.seal_dangling("La persona lo ha parado."); Ok(json!({ "reply": "Vale, lo dejo.", "pending": null, "cancelled": true })) }
+        }
+    }
+
+    pub async fn send(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> { self.cancellable(Box::pin(self.reply_to(engine, payload, emit))).await }
     async fn reply_to(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> {
         let text = payload["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("Escribe un mensaje para Voxi.")?.to_string();
-        if self.paused.lock().unwrap().is_some() { return err("Antes responde a la acción que Voxi te ha propuesto."); }
+        if self.busy.load(Ordering::SeqCst) { return err("Voxi todavía está con la petición anterior."); }
+        // Si pide otra cosa sin contestar a la tarjeta, lo propuesto se retira.
+        if self.paused.lock().unwrap().is_some() { self.seal_dangling("No se ha hecho: la persona ha pedido otra cosa."); }
         *self.raw.lock().unwrap() = text.clone();
         *self.explained.lock().unwrap() = None;
         *self.lesson.lock().unwrap() = None;
@@ -767,7 +817,7 @@ impl Voxi {
         }).await
     }
 
-    pub async fn confirm(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> { Box::pin(self.settle(engine, payload, emit)).await.map(|r| self.with_lesson(r)) }
+    pub async fn confirm(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> { self.cancellable(Box::pin(self.settle(engine, payload, emit))).await }
     async fn settle(&self, engine: &Arc<Engine>, payload: &Value, emit: Emit) -> R<Value> {
         let id = payload["id"].as_str().unwrap_or("");
         let paused = { let mut p = self.paused.lock().unwrap(); if p.as_ref().map(|x| x.id != id).unwrap_or(true) { return err("Esa propuesta ya no está disponible."); } p.take().unwrap() };
@@ -808,6 +858,7 @@ impl Voxi {
     }
 
     pub fn reset(&self) -> Value {
+        self.cancel();
         self.messages.lock().unwrap().clear();
         *self.paused.lock().unwrap() = None;
         self.allow.lock().unwrap().clear();

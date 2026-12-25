@@ -35,6 +35,8 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 - «VS Voxi» se lee «Uve Ese Voxi» con voces en español (`tts::speakable`): solo cambia el texto que recibe el motor.
 - Los efectos están dos veces, en `audio.rs` (al guardar) y en `rebuildLiveFx` de `src/app.js` (al escuchar): cámbialos a la vez. Los fundidos y el volumen igualado, igual: `fades` y `to_loudness` en `audio.rs`; `fadeLevel` y `followLevels` en `app.js`.
 
+- 25/12/2026: en Windows el cuadro de Voxi se quedaba bloqueado cuando `llama-server` dejaba de contestar. Ahora se vuelve a arrancar, hay botón «Parar» y el motor escribe `motor.log`. Falta saber por qué se para en el PC del usuario: pídele ese archivo si se repite.
+
 - En la interfaz no se puede usar `window.confirm`: en Tauri devuelve una promesa y siempre parece aceptado. Usa `openProjectModal`.
 
 ## Pendiente
@@ -45,7 +47,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 
 ## Comprobar
 ```bash
-cd src-tauri && cargo test            # 58 + 1 + 3 + 1 + 1 + 1 + 1 pruebas (necesita ffmpeg)
+cd src-tauri && cargo test            # 58 + 1 + 3 + 1 + 1 + 1 + 1 + 1 pruebas (necesita ffmpeg)
 test/ui-smoke.sh /tmp/shots           # interfaz real (Linux, xvfb)
 cd installer/src-tauri && cargo test  # necesita payload/ (ver build/build-installer.ps1)
 installer/test/smoke.sh /tmp/inst     # recorrido del instalador (Linux)

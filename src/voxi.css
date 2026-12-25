@@ -41,6 +41,7 @@
 #voxi-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(132, 108, 186, .25); background: rgba(13, 10, 25, .6); }
 #voxi-input { overflow: hidden; flex: 1; min-width: 0; height: 40px; resize: none; padding: 9px 11px; line-height: 1.35; min-height: 0; }
 #voxi-form button { flex: none; }
+#voxi-form button.stop { color: #ffd9df; background: #6d2536; box-shadow: none; }
 #voxi-attach { width: 40px; height: 40px; }
 #voxi-files { display: flex; flex-wrap: wrap; gap: 6px; max-height: 96px; overflow: auto; padding: 8px 12px 0; }
 #voxi-files[hidden] { display: none; }

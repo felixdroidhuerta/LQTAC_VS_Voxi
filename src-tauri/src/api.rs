@@ -164,6 +164,7 @@ async fn run(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: Value) ->
         "voxi:stop" => { engine.voxi.stop(); Ok(engine.voxi.status()) }
         "voxi:send" => engine.voxi.send(engine, &payload, emitter(app, "voxi:event")).await,
         "voxi:confirm" => engine.voxi.confirm(engine, &payload, emitter(app, "voxi:event")).await,
+        "voxi:cancel" => Ok(engine.voxi.cancel()),
         "voxi:reset" => Ok(engine.voxi.reset()),
         "voxi:saveSettings" => engine.voxi.save_settings(&payload),
         "voxi:memory" => Ok(engine.voxi.learned(engine.voxi.memory.view())),

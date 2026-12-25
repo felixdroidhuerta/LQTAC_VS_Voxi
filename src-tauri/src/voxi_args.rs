@@ -186,6 +186,10 @@ pub async fn voice(engine: &Engine, a: &mut Value, said: &str) -> R<()> {
 pub fn has(text: &str, roots: &[&str]) -> bool { text.split(' ').any(|w| roots.iter().any(|r| w.starts_with(r))) }
 /// Porcentaje que dice la frase («un 20%», «20 por ciento»). `raw` conserva los signos.
 pub fn percent(raw: &str) -> Option<f64> { regex::Regex::new(r"(\d+(?:[.,]\d+)?)\s*(?:%|por ciento)").unwrap().captures(raw).and_then(|c| c[1].replace(',', ".").parse().ok()) }
+/// Lo mismo, y también «súbelo un 25»: un único número que no sea de segundos.
+fn volume_said(raw: &str) -> Option<f64> {
+    percent(raw).or_else(|| regex::Regex::new(r"(?i)\bun (\d+(?:[.,]\d+)?)\b(?:\s+(\p{L}+))?").unwrap().captures(raw).filter(|c| c.get(2).is_none_or(|w| !w.as_str().to_lowercase().starts_with("seg"))).and_then(|c| c[1].replace(',', ".").parse().ok()))
+}
 const UP: [&str; 6] = ["sub", "aument", "mas alt", "fuerte", "alto", "alta"];
 const DOWN: [&str; 7] = ["baj", "reduc", "disminu", "flojo", "floja", "suave", "menos"];
 
@@ -198,7 +202,9 @@ pub fn adjustments(a: &mut Value, request: &str, raw: &str) {
     ];
     let asked = rules.iter().filter(|(_, _, _, up, down)| has(request, up) || has(request, down)).count();
     for (key, limit, usual, up, down) in rules {
-        let (up, down) = (has(request, up), has(request, down));
+        let (mut up, down) = (has(request, up), has(request, down));
+        // «En tono alegre» es el estilo; el tono solo cambia si se sube, se baja o se da una cifra.
+        if key == "pitch" && !has(request, &["agud"]) && !has(request, &UP) && !has(request, &DOWN) && !raw.contains(|c: char| c.is_ascii_digit()) { up = false; }
         if !up && !down { a.as_object_mut().unwrap().remove(key); continue; }
         let given = if asked == 1 { percent(raw) } else { None }.or_else(|| number(&a[key]).filter(|n| *n != 0.0)).unwrap_or(usual);
         let negative = if down && !up { true } else if key == "volume" && has(request, &DOWN) && !has(request, &["fuerte"]) { true } else { given < 0.0 };
@@ -240,11 +246,20 @@ pub fn effect_in(text: &str) -> Option<&'static str> { [("robot", "robot"), ("ra
 /// Tramo que quitar dicho con palabras: «los primeros 2 segundos», «los últimos 3», «del segundo 1 al 2».
 pub fn spoken_cut(raw: &str, duration: f64) -> Option<[f64; 2]> {
     let text = raw.to_lowercase().replace(['ú', 'Ú'], "u");
+    let [a, b] = named_cut(&text, duration)?;
+    if !text.contains("todo salvo") { return Some([a, b]); }
+    // «Quédate solo con…»: se quita el resto, si es un solo tramo.
+    if a <= 0.0 && b < duration { Some([b, duration]) } else if b >= duration && a > 0.0 { Some([0.0, a]) } else { None }
+}
+fn named_cut(text: &str, duration: f64) -> Option<[f64; 2]> {
     let n = |t: &str| number(&json!(t));
-    let find = |re: &str| regex::Regex::new(re).unwrap().captures(&text);
+    let find = |re: &str| regex::Regex::new(re).unwrap().captures(text);
     let time = r"(\d+(?:[.,:]\d+)?)";
     if let Some(c) = find(&format!(r"primer[oa]?s?\s+{time}")) { return n(&c[1]).map(|b| [0.0, b]); }
     if let Some(c) = find(&format!(r"ultim[oa]s?\s+{time}")) { return n(&c[1]).map(|b| [(duration - b).max(0.0), duration]); }
+    if let Some(c) = find(&format!(r"{time}\s*(?:s|segundos?)?\s+(?:del\s+)?(principio|final|primer[oa]s|ultim[oa]s)\b")) { let n = n(&c[1])?; return Some(if c[2].starts_with("pri") { [0.0, n] } else { [(duration - n).max(0.0), duration] }); }
+    let from = r"(?:del?|desde|a partir del?)\s+(?:el\s+)?(?:segundos?\s+)?";
+    if let Some(c) = find(&format!(r"{from}{time}\s*(?:s|segundos?)?\s*(?:al?|hasta)\s+(?:el\s+)?final")) { return n(&c[1]).filter(|a| *a < duration).map(|a| [a, duration]); }
     let c = find(&format!(r"(?:del?|desde|entre)\s+(?:el\s+|los?\s+)?(?:segundos?\s+|minutos?\s+)?{time}\s*(?:s|segundos?)?\s*(?:al?|hasta|y)\s+(?:el\s+)?(?:segundos?\s+|minutos?\s+)?{time}"))?;
     let (a, b) = (n(&c[1])?, n(&c[2])?);
     (b > a).then_some([a, b])
@@ -258,7 +273,7 @@ pub fn format(value: &str, said: &str) -> Option<String> {
     let from = |text: &str| -> Option<&'static str> {
         let t = plain(&text.to_lowercase().replace("khz", " khz "));
         let rate = |r: &str| mentions(&t, r);
-        let kind = ["asterisk", "ulaw", "alaw", "sln", "sln16", "mp3", "wav"].into_iter().find(|k| mentions(&t, k))?;
+        let kind = ["ulaw", "alaw", "sln", "sln16", "asterisk", "mp3", "wav"].into_iter().find(|k| mentions(&t, k))?;
         Some(match kind {
             "asterisk" => "asterisk_pack", "ulaw" => "ulaw_8k", "alaw" => "alaw_8k", "sln" | "sln16" => if rate("16") || kind == "sln16" { "sln16" } else { "sln_8k" },
             "mp3" => if rate("48") { "mp3_48k" } else if rate("8") { "mp3_8k" } else { "mp3" },
@@ -354,12 +369,23 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, file
             // Lo que ha dicho la persona manda sobre lo que ha puesto el modelo.
             match format("", raw).or_else(|| format(a["profile"].as_str().unwrap_or(""), "")) { Some(f) => a["profile"] = json!(f), None => return err(format!("¿A qué formato lo quieres? Puedo usar: {}.", crate::audio::PROFILES.join(", "))) }
         }
+        "voice_write_tags" => {
+            a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
+            let tags: serde_json::Map<String, Value> = a["tags"].as_object().into_iter().flatten().filter(|(k, v)| crate::voxi_steps::tag_name(k) != k.as_str() && v.as_str().is_some_and(|t| !t.trim().is_empty())).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let cover = a["cover_path"].as_str().filter(|c| voxi_files::is_image(c) && Path::new(c).is_file()).map(str::to_string);
+            if tags.is_empty() && cover.is_none() { return err("¿Qué escribo? Por ejemplo «título: Cuña de Navidad, artista: LQTAC»."); }
+            // Como en la pestaña IDTAG: en el mismo archivo.
+            a = json!({ "input_path": a["input_path"], "tags": tags, "in_place": true });
+            if let Some(c) = cover { a["cover_path"] = json!(c); }
+        }
         "voice_split_audio" => {
             a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let points: Vec<f64> = match &a["split_points"] { Value::Array(l) => l.iter().filter_map(number).collect(), v => number(v).into_iter().collect() };
             let duration = crate::audio::duration(&engine.layout, Path::new(a["input_path"].as_str().unwrap())).await;
             let points = if ["mitad", "dos partes iguales"].iter().any(|w| mentions(&said, w)) { vec![(duration * 50.0).round() / 100.0] } else { points };
-            let inside: Vec<f64> = points.iter().copied().filter(|p| *p > 0.0 && *p < duration).collect();
+            let mut inside: Vec<f64> = points.iter().copied().filter(|p| *p > 0.0 && *p < duration).collect();
+            inside.sort_by(f64::total_cmp);
+            inside.dedup();
             if inside.is_empty() { return err(format!("El audio dura {duration:.1} segundos. ¿En qué segundo lo divido?")); }
             a["split_points"] = json!(inside);
             a.as_object_mut().unwrap().remove("duration");
@@ -367,22 +393,38 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, file
         "voice_render_audio" => {
             a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let duration = crate::audio::duration(&engine.layout, Path::new(a["input_path"].as_str().unwrap())).await;
+            // Lo que ha dicho la persona, con sus ajustes: el modelo no conoce el ecualizador ni las bandas.
+            let read = crate::voxi_steps::read(raw, &files.attached, false);
+            let (mut fx, mut spoken, mut equalized) = (serde_json::Map::new(), Vec::new(), false);
+            for step in &read.steps {
+                let value = step["value"].as_str().unwrap_or("");
+                let n = step["value"].as_f64().unwrap_or(0.0);
+                match step["kind"].as_str().unwrap_or("") {
+                    "effect" | "eq" => { equalized |= step["kind"] == "eq"; if let Some(o) = crate::voxi_steps::effect_args(step)["fx"].as_object() { fx.extend(o.clone()); } }
+                    "trim_start" => spoken.push([0.0, n]),
+                    "trim_end" => spoken.push([(duration - n).max(0.0), duration]),
+                    "cut" => if let Some([x, y]) = value.split_once('-').and_then(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?])) { spoken.push([x, y]); },
+                    "keep" => if let Some([x, y]) = crate::voxi_steps::keep_span(value, duration) { spoken.extend([[0.0, x], [y, duration]].into_iter().filter(|[x, y]| y - x > 0.01)); },
+                    _ => {}
+                }
+            }
+            if fx.is_empty() { a.as_object_mut().unwrap().remove("fx"); } else { a["fx"] = Value::Object(fx); }
             let hints = format!("{said} {}", plain(&engine.voxi.memory.instructions()));
             let given = if said.chars().any(|c| c.is_ascii_digit()) && has(&said, &REMOVE) { cuts(&a["cuts"]) } else { None };
-            match spoken_cut(raw, duration).filter(|_| has(&said, &REMOVE)).map(|c| vec![c]).or(given) {
+            match (!spoken.is_empty()).then_some(spoken).or_else(|| spoken_cut(raw, duration).filter(|_| has(&said, &REMOVE)).map(|c| vec![c])).or(given) {
                 Some(c) if c.iter().any(|[s, _]| *s >= duration) => return err(format!("El audio dura {duration:.1} segundos y ese tramo queda fuera.")),
                 Some(c) if !c.is_empty() => a["cuts"] = json!(c),
                 _ => { a.as_object_mut().unwrap().remove("cuts"); }
             }
             let (up, down) = (has(&said, &UP) || mentions(&said, "mas alto"), has(&said, &DOWN));
-            if mentions(&said, "volumen") || up || down {
-                let v = percent(raw).or_else(|| number(&a["volume"]).filter(|n| *n != 0.0)).unwrap_or(20.0).abs();
+            if read.steps.iter().any(|s| s["kind"] == "volume") || (!equalized && (mentions(&said, "volumen") || up || down)) {
+                let v = volume_said(raw).or_else(|| number(&a["volume"]).filter(|n| *n != 0.0)).unwrap_or(20.0).abs();
                 a["volume"] = json!((if down && !up { -v } else { v }).clamp(-90.0, 100.0));
             } else { a.as_object_mut().unwrap().remove("volume"); }
             let effect = effect_in(&said).or_else(|| effect_in(&hints).filter(|e| a["effect"] == *e)).unwrap_or("none");
             a["effect"] = json!(effect);
             a["duration"] = json!(duration);
-            if a["cuts"].is_null() && effect == "none" && a["volume"].as_f64().unwrap_or(0.0).abs() < 0.01 { return err("¿Qué quieres cambiar? Puedo quitar un tramo, ajustar el volumen o poner un efecto: radio, eco, robot, bitcrusher o cálida."); }
+            if a["cuts"].is_null() && effect == "none" && a["volume"].as_f64().unwrap_or(0.0).abs() < 0.01 && a["fx"].is_null() { return err("¿Qué quieres cambiar? Puedo quitar un tramo, ajustar el volumen, subir o bajar graves, medios y agudos, o poner un efecto: radio, eco, robot, bitcrusher o cálida."); }
         }
         "voice_merge_audio" => {
             let given = a["input_paths"].as_array().cloned().unwrap_or_default();
@@ -427,6 +469,13 @@ mod tests {
         assert_eq!(spoken_cut("quita del segundo 1 al 2", 4.0), Some([1.0, 2.0]));
         assert_eq!(spoken_cut("corta los últimos 1,5 segundos", 4.0), Some([2.5, 4.0]));
         assert_eq!(spoken_cut("quita los primeros 2 segundos", 4.0), Some([0.0, 2.0]));
+        assert_eq!(spoken_cut("quita los 2 primeros segundos", 4.0), Some([0.0, 2.0]));
+        assert_eq!(spoken_cut("quita los 1,5 últimos segundos", 4.0), Some([2.5, 4.0]));
+        assert_eq!(spoken_cut("quita todo desde el segundo 3 hasta el final", 4.0), Some([3.0, 4.0]));
+        assert_eq!(spoken_cut("quita todo salvo los 3 primeros segundos", 4.0), Some([3.0, 4.0]));
+        assert_eq!(spoken_cut("quita todo salvo del segundo 1 al 2", 4.0), None);
+        assert_eq!((volume_said("sube el volumen un 25"), volume_said("sube el volumen, un 30%"), volume_said("sube el volumen un 3 segundos"), volume_said("sube el volumen")), (Some(25.0), Some(30.0), None, None));
+        assert_eq!(spoken_cut("quita del segundo 9 hasta el final", 4.0), None);
         let mut a = json!({ "rate": 100, "pitch": 100, "volume": 100 });
         adjustments(&mut a, "genera con elvira un poco mas lento un 20", "genera con Elvira un poco más lento, un 20%");
         assert_eq!(a, json!({ "rate": -20.0 }));

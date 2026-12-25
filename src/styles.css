@@ -178,6 +178,13 @@ select:focus, textarea:focus, input:focus { border-color: var(--purple-2); box-s
 .live-fx-toggle.off { border-color: #33284f; color: var(--muted); background: rgba(13, 10, 25, .42); }
 .live-fx-toggle.off span { color: var(--muted); }
 .panel-note, .file-list { margin-top: 12px; padding: 9px 11px; border: 1px dashed #3d305e; border-radius: 8px; color: var(--muted); background: rgba(13, 10, 25, .42); font-size: 11px; line-height: 1.45; }
+.levels-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 22px; }
+.levels-grid h4 { margin: 0 0 5px; font-size: 14px; }
+.levels-grid p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.levels-grid label { margin: 0 0 10px; }
+.levels-grid .check-line { display: flex; align-items: center; gap: 8px; }
+.levels-grid .check-line input { width: auto; accent-color: var(--purple); }
+.levels-pair { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 10px; }
 .utility-grid h4 { margin: 0 0 7px; font-size: 14px; }
 .utility-grid p { margin-bottom: 12px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .utility-grid .primary-button { margin-top: 13px; }

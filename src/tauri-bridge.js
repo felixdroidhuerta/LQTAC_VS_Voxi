@@ -14,6 +14,7 @@
     if (typeof value.filePath === 'string' && value.url === undefined && /\.(png|jpe?g|webp)$/i.test(value.filePath)) value.url = toUrl(value.filePath);
     if (Array.isArray(value.files)) value.files = value.files.map(withUrls);
     if (value.audio) value.audio = withUrls(value.audio);
+    if (Array.isArray(value.audios)) value.audios = value.audios.map(withUrls);
     return value;
   }
   // Audio reproducible: se lee el archivo y se entrega como blob. El reproductor de WebKit (Linux) no abre el
@@ -50,7 +51,7 @@
     listCloneProfiles: () => call('clone:listProfiles'),
     saveCloneProfile: payload => call('clone:saveProfile', payload),
     generateClone: payload => call('clone:generate', payload),
-    analyzeAudio: inputPath => call('audio:analyze', { input_path: inputPath }),
+    analyzeAudio: (inputPath, options = {}) => call('audio:analyze', { input_path: inputPath, ...options }),
     renderAudio: payload => call('audio:render', payload),
     mergeAudio: payload => call('audio:merge', payload),
     convertAudio: payload => call('audio:convert', payload),
@@ -95,6 +96,9 @@
     memoryEnabled: value => call('voxi:memoryEnabled', value),
     memoryDelete: id => call('voxi:memoryDelete', id),
     memoryClear: () => call('voxi:memoryClear'),
+    watch: said => call('voxi:watch', said),
+    watchEnd: () => call('voxi:watchEnd'),
+    learnWord: word => call('voxi:learnWord', word),
     onEvent: subscribe('voxi:event')
   });
 

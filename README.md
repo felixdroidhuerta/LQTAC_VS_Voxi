@@ -4,7 +4,7 @@
 
 VS Voxi es Voice Studio con **Voxi**, un asistente con IA local que habla contigo por escrito y usa las herramientas del programa por ti. La versión 2 está hecha con **Tauri y Rust**: un solo ejecutable nativo con la interfaz dentro, **sin Electron, sin Node y sin Python** en la base.
 
-Conserva todas las herramientas: generación con Edge, Azure, Qwen, MeloTTS y Matxa; clonador; STT; editor con FX, EQ, recortes y división; fusión; conversión con todos los perfiles, incluidos los de Asterisk; IDTAG con carátula; proyectos `.tacvs` y servidor MCP para Claude y Codex.
+Conserva todas las herramientas: generación con Edge, Azure, Qwen, MeloTTS y Matxa; clonador; STT; editor con FX, EQ, recortes, división, fundidos, volumen igualado y silencios; fusión; conversión con todos los perfiles, incluidos los de Asterisk; IDTAG con carátula; proyectos `.tacvs` y servidor MCP para Claude y Codex.
 
 ## Qué cambia frente a la 1.0 (Electron)
 
@@ -27,7 +27,7 @@ Qwen3-TTS, MeloTTS, OpenVoice y faster-whisper siguen siendo componentes opciona
 - **Botón de asistente** flotante, abajo a la derecha. Muestra «!» cuando Voxi espera tu permiso y un anillo que gira mientras trabaja.
 - **Animaciones con sentido**: cada gesto se hace una vez y Voxi se queda en la pose final (escuchar, pensar, avisar, celebrar, dormirse). Solo «trabajando» y «hablando» se repiten, y solo mientras dura la acción. Al cambiar de estado hace el gesto de salida (por ejemplo, despertarse al revés de dormirse).
 - Modelo local con llama.cpp + Qwen3, como Qbit. También puede usar cualquier servidor compatible con OpenAI con `VOXI_LLAMA_URL`.
-- Usa las 20 herramientas MCP de Voice Studio y las de otros servidores MCP. Lo que solo lee se ejecuta solo; antes de crear archivos te pide permiso; no puede borrar proyectos.
+- Usa las 21 herramientas MCP de Voice Studio y las de otros servidores MCP. Lo que solo lee se ejecuta solo; antes de crear archivos te pide permiso. Genera varias locuciones de una vez, guarda y abre proyectos y pone carátulas; no puede borrar proyectos.
 
 ## Desarrollo
 

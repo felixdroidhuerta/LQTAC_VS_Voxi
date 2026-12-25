@@ -38,7 +38,7 @@ fn servidor_mcp_real() {
     drop(stdin);
     let _ = child.wait();
     assert_eq!(replies[&1]["result"]["serverInfo"]["name"], "voice-studio-mcp");
-    assert_eq!(replies[&2]["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(replies[&2]["result"]["tools"].as_array().unwrap().len(), 21);
     for id in [3, 4] {
         let a = &replies[&id]["result"]["structuredContent"];
         assert!((a["duration"].as_f64().unwrap() - 3.0).abs() < 0.05, "{a}");

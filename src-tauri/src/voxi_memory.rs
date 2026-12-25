@@ -56,7 +56,7 @@ impl Memory {
         std::fs::write(&temporary, serde_json::to_string_pretty(data).unwrap()).map_err(|e| e.to_string())?;
         std::fs::rename(&temporary, &self.file).map_err(|e| format!("No se pudo guardar lo aprendido: {e}"))
     }
-    fn enabled(&self) -> bool { self.data.lock().unwrap()["enabled"] == true }
+    pub fn enabled(&self) -> bool { self.data.lock().unwrap()["enabled"] == true }
 
     /// Para la ventana «Lo que he aprendido».
     pub fn view(&self) -> Value { let mut v = self.data.lock().unwrap().clone(); v["usual"] = self.usual_of(&v).map(|(label, _)| json!(label)).unwrap_or(Value::Null); v }
@@ -149,6 +149,12 @@ impl Memory {
         notes.reverse();
         if !notes.is_empty() { out += &format!("\n\nLO QUE TE HA PEDIDO RECORDAR (son sus expresiones y gustos; aplícalos):\n{}", notes.join("\n")); }
         out
+    }
+
+    /// Alguna nota habla de lo mismo que la petición: puede cambiar lo que significa.
+    pub fn about(&self, said: &str) -> bool {
+        let new = words(said);
+        self.enabled() && self.data.lock().unwrap()["notes"].as_array().unwrap().iter().any(|n| !words(n["text"].as_str().unwrap_or("")).is_disjoint(&new))
     }
 
     /// Peticiones parecidas que ya aprobó, para añadirlas a su mensaje.

@@ -18,8 +18,13 @@ pub mod util;
 pub mod voxi;
 pub mod voxi_args;
 pub mod voxi_files;
+pub mod voxi_guide;
+pub mod voxi_lines;
 pub mod voxi_memory;
+pub mod voxi_watch;
 pub mod voxi_processes;
+pub mod voxi_projects;
+pub mod voxi_steps;
 pub mod webview2;
 
 use engine::Engine;
@@ -126,6 +131,7 @@ pub fn run() {
     }
     let setup_ids = args.iter().find_map(|a| a.strip_prefix("--install-components=").map(str::to_string));
     let engine = Engine::new(layout);
+    voxi_guide::write_guides(&engine.layout.voxi_data);
     let mut builder = tauri::Builder::default();
     if setup_ids.is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {

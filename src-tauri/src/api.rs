@@ -51,6 +51,18 @@ fn manual_path(engine: &Engine) -> Option<PathBuf> {
 }
 
 pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: Value) -> R<Value> {
+    // Si Voxi está tomando nota, apunta lo que la persona hace y sale bien.
+    let doing = op.split(':').next().is_some_and(|area| ["audio", "stt", "voice", "clone"].contains(&area)).then(|| payload.clone());
+    let result = run(app, engine, op, payload).await;
+    if let (Some(payload), Ok(done)) = (doing, &result) {
+        if done["canceled"] != true {
+            let steps = engine.voxi.watched(op, &payload);
+            if !steps.is_empty() { emitter(app, "voxi:event")(json!({ "type": "watched", "steps": steps })); }
+        }
+    }
+    result
+}
+async fn run(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: Value) -> R<Value> {
     let layout = &engine.layout;
     match op {
         "app:info" => Ok(json!({ "name": "VS Voxi", "version": engine.version, "sourceRoot": p(&layout.engine_root), "projectsRoot": p(&layout.projects), "installRoot": p(&layout.install_root), "native": true })),
@@ -97,7 +109,7 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
             Ok(result)
         }
         "audio:batch" => batch(app, engine, payload).await,
-        "audio:selectFiles" => { let files = pick(app, title(&payload, "Seleccionar audios"), audio_filter(), "many").await; Ok(json!({ "canceled": files.is_empty(), "filePaths": files.iter().map(|f| p(f)).collect::<Vec<_>>() })) }
+        "audio:selectFiles" => { let files = pick(app, title(&payload, "Seleccionar audios"), if payload["images"] == true { let all = AUDIO_EXT.iter().chain(&crate::voxi_files::IMAGE_EXT).map(|s| s.to_string()).collect(); vec![("Audio e imágenes".into(), all)] } else { audio_filter() }, "many").await; Ok(json!({ "canceled": files.is_empty(), "filePaths": files.iter().map(|f| p(f)).collect::<Vec<_>>() })) }
         "audio:selectFile" => { let f = pick(app, title(&payload, "Seleccionar audio"), audio_filter(), "one").await; Ok(json!({ "canceled": f.is_empty(), "filePath": f.first().map(|x| p(x)) })) }
         "audio:selectImageFile" => { let f = pick(app, title(&payload, "Seleccionar carátula"), vec![("Imágenes".into(), vec!["jpg".into(), "jpeg".into(), "png".into(), "webp".into()])], "one").await; Ok(json!({ "canceled": f.is_empty(), "filePath": f.first().map(|x| p(x)) })) }
         "stt:selectModel" => { let f = pick(app, title(&payload, "Seleccionar modelo STT"), vec![("Modelo Whisper.cpp".into(), vec!["bin".into(), "gguf".into()])], "one").await; Ok(json!({ "canceled": f.is_empty(), "filePath": f.first().map(|x| p(x)) })) }
@@ -154,10 +166,13 @@ pub async fn dispatch(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: 
         "voxi:confirm" => engine.voxi.confirm(engine, &payload, emitter(app, "voxi:event")).await,
         "voxi:reset" => Ok(engine.voxi.reset()),
         "voxi:saveSettings" => engine.voxi.save_settings(&payload),
-        "voxi:memory" => Ok(engine.voxi.memory.view()),
-        "voxi:memoryEnabled" => engine.voxi.memory.set_enabled(payload == true),
-        "voxi:memoryDelete" => engine.voxi.memory.forget(Some(crate::voxi_memory::valid_id(&payload)?)),
-        "voxi:memoryClear" => engine.voxi.memory.forget(None),
+        "voxi:memory" => Ok(engine.voxi.learned(engine.voxi.memory.view())),
+        "voxi:memoryEnabled" => engine.voxi.memory.set_enabled(payload == true).map(|v| engine.voxi.learned(v)),
+        "voxi:memoryDelete" => engine.voxi.forget(crate::voxi_memory::valid_id(&payload)?),
+        "voxi:memoryClear" => engine.voxi.memory.forget(None).map(|v| engine.voxi.learned(v)),
+        "voxi:watch" => Ok(engine.voxi.watch(payload.as_str())),
+        "voxi:watchEnd" => engine.voxi.watch_end(),
+        "voxi:learnWord" => engine.voxi.teach(&payload),
         "voxi:attach" => crate::voxi_files::check(engine, &payload).await,
         "voxi:processes" => Ok(crate::voxi_processes::view(engine).await),
         "voxi:processSave" => { engine.voxi.processes.save(&payload)?; Ok(crate::voxi_processes::view(engine).await) }

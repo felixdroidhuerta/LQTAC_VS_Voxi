@@ -209,6 +209,7 @@
             <div class="takes-panel" id="takes-panel" hidden><h4>Tomas del proyecto</h4><div id="takes-list"></div></div>
             <div class="editor-tabs" role="tablist">
               <button class="editor-tab active" data-editor-tab="effects">FX / Efectos</button>
+              <button class="editor-tab" data-editor-tab="levels">Volumen y silencios</button>
               <button class="editor-tab" data-editor-tab="fusion">Fusión</button>
               <button class="editor-tab" data-editor-tab="conversion">Conversión</button>
               <button class="editor-tab" data-editor-tab="idtag">IDTAG</button>
@@ -244,8 +245,23 @@
                 <label class="live-fx-toggle"><input id="live-fx-enabled" type="checkbox" checked /> Escuchar FX en tiempo real <span id="live-fx-status">ACTIVO</span></label>
                 <div class="panel-note" id="fx-summary">FX configurable: selecciona un preset o activa módulos y ajusta sus parámetros.</div>
               </section>
+              <section class="editor-tab-panel" data-editor-panel="levels">
+                <div class="levels-grid">
+                  <div><h4>Fundidos</h4><p>El sonido entra y sale poco a poco.</p>
+                    <label>Entrada <input id="fade-in" type="range" min="0" max="10" step="0.5" value="0" /><output id="fade-in-value">Sin fundido</output></label>
+                    <label>Salida <input id="fade-out" type="range" min="0" max="10" step="0.5" value="0" /><output id="fade-out-value">Sin fundido</output></label></div>
+                  <div><h4>Igualar el volumen</h4><p>Deja todos los audios igual de fuertes al oído.</p>
+                    <label>Llevar a<select id="level-target"><option value="">Dejarlo como está</option><option value="-16">Voz y podcast (−16 LUFS)</option><option value="-14">Redes y YouTube (−14 LUFS)</option><option value="-23">Radio y televisión (−23 LUFS)</option></select></label>
+                    <label class="check-line"><input id="level-even" type="checkbox" /> Nivelar las partes flojas y las fuertes</label>
+                    <div class="file-list" id="level-now">Volumen sin medir.</div></div>
+                  <div><h4>Quitar silencios</h4><p>Los marca en rojo sobre la onda para que los repases antes de aplicar.</p>
+                    <label>Dónde<select id="silence-where"><option value="all">En todo el audio</option><option value="ends">Al principio y al final</option><option value="start">Solo al principio</option><option value="end">Solo al final</option></select></label>
+                    <div class="levels-pair"><label>Pausas de más de (s)<input id="silence-min" type="number" min="0.1" max="60" step="0.1" value="0.5" /></label><label>Dejar (s)<input id="silence-keep" type="number" min="0" max="10" step="0.05" value="0.25" /></label></div>
+                    <button class="secondary-button" id="silence-find">Marcar los silencios</button></div>
+                </div>
+              </section>
               <section class="editor-tab-panel" data-editor-panel="fusion">
-                <div class="utility-grid"><div><h4>Fusión / mezcla</h4><p>Une dos o más audios en el orden elegido.</p><button class="secondary-button" id="fusion-add">Añadir archivos</button><div id="fusion-files" class="file-list">No hay archivos seleccionados.</div></div><div><label>Nombre de salida<input id="fusion-name" value="audio_fusionado" /></label><label>Modo<select id="fusion-mode"><option value="concat">Uno detrás de otro</option><option value="mix">Mezcla simultánea</option><option value="stereo">Dos canales: primero a la izquierda, segundo a la derecha</option></select></label><button class="primary-button" id="fusion-run">Fusionar audios</button></div></div>
+                <div class="utility-grid"><div><h4>Fusión / mezcla</h4><p>Une dos o más audios en el orden elegido.</p><button class="secondary-button" id="fusion-add">Añadir archivos</button><div id="fusion-files" class="file-list">No hay archivos seleccionados.</div></div><div><label>Nombre de salida<input id="fusion-name" value="audio_fusionado" /></label><label>Modo<select id="fusion-mode"><option value="concat">Uno detrás de otro</option><option value="mix">Mezcla simultánea</option><option value="stereo">Dos canales: primero a la izquierda, segundo a la derecha</option></select></label><label id="fusion-cross-row">Fundido entre un audio y el siguiente (s)<input id="fusion-cross" type="number" min="0" max="30" step="0.5" value="0" /></label><label>Volumen de cada audio<select id="fusion-lufs"><option value="">Dejarlo como está</option><option value="-16">Voz y podcast (−16 LUFS)</option><option value="-14">Redes y YouTube (−14 LUFS)</option><option value="-23">Radio y televisión (−23 LUFS)</option></select></label><button class="primary-button" id="fusion-run">Fusionar audios</button></div></div>
               </section>
               <section class="editor-tab-panel" data-editor-panel="conversion">
                 <div class="utility-grid"><div><h4>Conversión de audio</h4><p>Convierte el audio activo o selecciona otro archivo.</p><button class="secondary-button" id="conversion-select">Seleccionar archivo</button><div id="conversion-file" class="file-list">Usará el audio activo.</div></div><div><label>Formato<select id="conversion-format"><option value="mp3">MP3 estándar universal 44.1kHz 128kbps stereo</option><option value="wav">WAV estándar universal 44.1kHz 16-bit stereo</option><option value="universal_pack">Pack universal MP3 + WAV estándar</option><option value="mp3_original">MP3 original</option><option value="mp3_mono_96">MP3 24kHz 96kbps mono</option><option value="mp3_48k">MP3 48kHz 192kbps mono</option><option value="wav_8k">WAV PCM 8kHz mono</option><option value="wav_16k">WAV PCM 16kHz mono</option><option value="wav_24k">WAV PCM 24kHz mono</option><option value="ulaw_8k">Asterisk ULAW 8kHz</option><option value="alaw_8k">Asterisk ALAW 8kHz</option><option value="sln_8k">Asterisk SLN 8kHz</option><option value="sln16">Asterisk SLN16 16kHz</option><option value="asterisk_pack">Pack Asterisk</option><option value="mp3_8k">MP3 8kHz 24kbps mono</option></select></label><label>Nombre de salida<input id="conversion-name" value="audio_convertido" /></label><button class="primary-button" id="conversion-run">Convertir audio</button></div></div>

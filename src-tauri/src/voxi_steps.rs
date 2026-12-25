@@ -16,7 +16,7 @@ const USUAL_DB: f64 = 4.0;
 const T: &str = r"(\d+(?:\.\d+)?)";
 
 /// Las formas de cada verbo; se reconocen también con pronombres («córtamelo», «pásalos»).
-const VERBS: [(&str, &[&str]); 14] = [
+const VERBS: [(&str, &[&str]); 17] = [
     ("quita", &["quita", "quitar", "corta", "cortar", "cortes", "quites", "quitas", "recorta", "recortar", "elimina", "eliminar", "borra", "borrar", "suprime", "suprimir"]),
     ("divide", &["divide", "dividir", "separa", "separar", "trocea", "trocear", "partir"]),
     ("sube", &["sube", "subir", "subas", "subes", "aumenta", "aumentar", "realza", "realzar", "refuerza", "reforzar", "potencia"]),
@@ -29,6 +29,9 @@ const VERBS: [(&str, &[&str]); 14] = [
     ("mezcla", &["mezcla", "mezclar"]),
     ("genera", &["genera", "generar"]),
     ("ecualiza", &["ecualiza", "ecualizar"]),
+    ("iguala", &["iguala", "igualar", "igualando"]),
+    ("normaliza", &["normaliza", "normalizar", "normalices", "normalizado", "normalizada", "normalizados", "normalizadas"]),
+    ("nivela", &["nivela", "nivelar", "niveles", "nivelado", "nivelada"]),
     ("menos", &["menos"]),
     ("mas", &["mas"]),
 ];
@@ -68,6 +71,7 @@ fn fold(request: &str, files: &[String]) -> String {
     text = sub(&text, r"[^a-z0-9.,@\s]", &|_| " ".into());
     text = text.split_whitespace().map(canonical).collect::<Vec<_>>().join(" ");
     for (pattern, base) in [(r"\bmedio segundo\b", 0.5), (r"\b(?:un )?segundo y medio\b", 1.5), (r"\bmedio minuto\b", 30.0), (r"\b(?:un )?minuto y medio\b", 90.0)] { text = sub(&text, pattern, &|_| format!("{} segundos", short(base))); }
+    text = sub(&text, &format!(r"\b{T} ?(?:s|seg|sg)\b"), &|c| format!("{} segundos", &c[1]));
     text = sub(&text, r"\bun segundo\b", &|_| "1 segundos".into());
     text = sub(&text, r"\bun minuto\b", &|_| "1 minutos".into());
     text = sub(&text, &format!(r"\b{T} segundos? y medio\b"), &|c| format!("{} segundos", short(n(&c[1]) + 0.5)));
@@ -109,13 +113,15 @@ pub struct Read {
     pub left: Vec<String>,
     /// Un verbo se ha quedado sin nada que hacer, o la frase niega algo.
     pub unclear: bool,
+    /// Audio sobre el que se trabaja, si la frase nombra varios y solo se cambia uno.
+    pub input: Option<String>,
     /// Velocidad, tono, volumen y estilo de la voz que se va a generar.
     pub voice: Map<String, Value>,
 }
 
 const EFFECTS: [(&str, &str); 5] = [("radio", "radio"), ("eco", "echo"), ("robot", "robot"), ("bitcrusher", "bitcrusher"), ("calida", "warm")];
 /// Palabras que acompañan a estas acciones y no cambian nada.
-const EXTRA: [&str; 50] = ["estos", "estas", "esos", "solo", "pero", "como", "resultado", "conjunto", "todo", "hay", "trozo", "trozos", "tramo", "tramos", "parte", "partes", "ambas", "cada", "efecto", "efectos", "ecualizador", "banda", "bandas", "zona", "frecuencia", "frecuencias", "despues", "luego", "tambien", "ademas", "entonces", "formato", "repita", "repeticion", "retardo", "retraso", "intensidad", "fuerza", "decibelios", "db", "si", "vez", "tres", "sonido", "quede", "audios", "archivos", "te", "tiene", "listo"];
+const EXTRA: [&str; 55] = ["hazle", "orden", "todos", "todas", "arreglalo", "estos", "estas", "esos", "solo", "pero", "como", "resultado", "conjunto", "todo", "hay", "trozo", "trozos", "tramo", "tramos", "parte", "partes", "ambas", "cada", "efecto", "efectos", "ecualizador", "banda", "bandas", "zona", "frecuencia", "frecuencias", "despues", "luego", "tambien", "ademas", "entonces", "formato", "repita", "repeticion", "retardo", "retraso", "intensidad", "fuerza", "decibelios", "db", "si", "vez", "tres", "sonido", "quede", "audios", "archivos", "te", "tiene", "listo"];
 
 /// El vocabulario cambia «sube» por «sube el volumen»: si a continuación viene una banda, la velocidad o el tono, no hablaba
 /// del volumen.
@@ -129,6 +135,13 @@ pub fn read(request: &str, files: &[String], voice: bool) -> Read {
     let swap = |text: &str, pattern: &str, to: &str| re(pattern).replace_all(text, to).to_string();
     text = swap(&text, r"\b(sube|baja) (?:sube|baja) el volumen ", "$1 ");
     text = swap(&text, r"\bsin (graves|bajos|medios|agudos)\b", "quita $1");
+    // «Hay trozos que se oyen flojos y otros muy fuertes».
+    text = swap(&text, r"\b(?:porque |que |ya que )?(?:hay |tiene )?(?:(?:unas|algunas|unos|algunos) )?(?:partes|trozos|momentos|frases|palabras|zonas|ratos)\b[^,]*\b(?:floj|fuert|baj[oa]s|alt[oa]s|mas\b)[^,]*\botr[oa]s\b[^,]*", " , nivela el volumen ");
+    // «Mezcla los dos y que la música se desvanezca»: al final solo queda ella.
+    text = swap(&text, r"\bque (?:la|el) (?:musica|cancion|melodia|sintonia|fondo) pon fundido\b", "pon fundido");
+    // «Los 2 primeros segundos de silencio» son un tramo, no todos los silencios.
+    text = swap(&text, &format!(r"((?:(?:primer|ultim)[oa]s? (?:{T} )?|(?:primer|ultim)[oa]s? )segundos?|{T} segundos? (?:primer|ultim|inicial|final)[a-z]*) de silencios?\b"), "$1");
+    text = swap(&text, r"\bsin silencios?\b", ", quita los silencios");
     // Lo que se pide que no cambie no hay que hacerlo.
     text = swap(&text, r"\b(?:no (?:toques|cambies|muevas|modifiques|alteres)|sin (?:tocar|cambiar|mover|modificar)) (?:el |la |los |las )?(?:volumen|velocidad|tono|formato|resto)\b", ",");
     text = swap(&text, r"\b(?:(?:convierte|manten|manteniendo|dejando) )?(?:el |la )?(?:volumen|resto|tono|velocidad)(?: (?:como esta|igual|tal cual|se queda|que se quede))+\b", ",");
@@ -140,7 +153,11 @@ pub fn read(request: &str, files: &[String], voice: bool) -> Read {
     let mut r = Reader { text, verbs, steps: Vec::new() };
     let mut out = Read { unclear: re(r"\b(?:no|ni|nunca|sin)\b").is_match(&r.text), ..Default::default() };
 
+    out.input = loudness(&mut r, files);
+    fades(&mut r);
+    silences(&mut r);
     merge(&mut r, files);
+    out.unclear |= gather(&mut r);
     r.take_all(r"\b(?:las|los|ambas|cada una de las|todas las) (?:\d+ )?(?:partes|trozos)\b", |_, _, _| true);
     out.unclear |= formats(&mut r);
     if voice { delivery(&mut r, &mut out.voice); }
@@ -156,7 +173,7 @@ pub fn read(request: &str, files: &[String], voice: bool) -> Read {
         match r.steps.iter_mut().find(|(_, s)| s["kind"] == "transcribe") { Some((_, s)) => s["value"] = json!("en"), None => r.add(at, json!({ "kind": "transcribe", "value": "en" })) }
     }
 
-    out.unclear |= r.verbs.iter().any(|(_, v, used)| !used && ["quita", "divide", "sube", "baja", "convierte", "une", "mezcla", "traduce", "ecualiza"].contains(v));
+    out.unclear |= r.verbs.iter().any(|(_, v, used)| !used && ["quita", "divide", "sube", "baja", "convierte", "une", "mezcla", "traduce", "ecualiza", "iguala", "normaliza", "nivela"].contains(v));
     out.left = r.text.split(|c: char| c.is_whitespace() || "#,".contains(c)).filter(|w| !w.is_empty() && !VERBS.iter().any(|(v, _)| v == w) && !EXTRA.contains(w) && !crate::voxi_guide::FILLER.contains(w)).map(str::to_string).collect();
     out.steps = ordered(r.steps);
     out
@@ -172,12 +189,21 @@ impl Reader {
 /// Los recortes seguidos se hacen del final al principio, para que uno no mueva los segundos del siguiente. El formato va
 /// después de lo que cambia el sonido.
 fn ordered(mut found: Vec<(usize, Value)>) -> Vec<Value> {
+    // Entre dos uniones o divisiones, el volumen se iguala cuando ya está todo puesto y los fundidos van al final.
     found.sort_by_key(|(at, _)| *at);
+    let mut group = 0;
+    let mut placed: Vec<((usize, u8), (usize, Value))> = found.into_iter().map(|(at, s)| {
+        let kind = s["kind"].as_str().unwrap_or("");
+        if ["merge", "split"].contains(&kind) { group += 1; }
+        ((group, match kind { "normalize" => 1, "fade" => 2, "transcribe" => 3, _ => 0 }), (at, s))
+    }).collect();
+    placed.sort_by_key(|(place, _)| *place);
+    let found = placed.into_iter().map(|(_, s)| s);
     let place = |s: &Value| match s["kind"].as_str().unwrap_or("") {
         "trim_end" => Some(f64::MIN), "keep" => Some(-1e9), "trim_start" => Some(f64::MAX),
         "cut" => s["value"].as_str().and_then(|v| v.split('-').next()).map(|a| -n(a)), _ => None,
     };
-    let mut steps: Vec<Value> = found.into_iter().map(|(_, s)| s).collect();
+    let mut steps: Vec<Value> = found.map(|(_, s)| s).collect();
     let mut i = 0;
     while i < steps.len() {
         let end = i + steps[i..].iter().take_while(|s| place(s).is_some()).count();
@@ -188,6 +214,132 @@ fn ordered(mut found: Vec<(usize, Value)>) -> Vec<Value> {
     let at = first.iter().rposition(|s| s["kind"] != "transcribe").map_or(0, |i| i + 1);
     first.splice(at..at, last);
     first
+}
+
+/// «Iguala el volumen», «normalízalo a -14 LUFS», «al volumen de la radio», «al mismo volumen que @b» y «nivela». Devuelve
+/// el audio que hay que cambiar cuando la frase nombra dos.
+fn loudness(r: &mut Reader, files: &[String]) -> Option<String> {
+    let file = |name: &str| files.get((name.as_bytes()[0] - b'a') as usize).cloned();
+    let step = |value: f64| json!({ "kind": "normalize", "value": value });
+    // Copiar el volumen de otro audio.
+    let other = r"(?:(?:el|la|su) )?(?:(?:volumen|nivel) )?(?:del? )?(?:el |la )?";
+    let like = r"(?:(?:el |su )?volumen (?:de(?:l)? )?(?:el |la )?)?";
+    for pattern in [format!(r"\b(?:pon|convierte|iguala|sube|baja) {like}@([a-z]) (?:al?|en|con|para que (?:tenga|suene))(?: (?:el|al?|con))* mismo (?:volumen|nivel) (?:que|de) {other}@([a-z])\b"), format!(r"\biguala {like}@([a-z]) (?:con|al?) {other}@([a-z])\b")] {
+        if let Some((at, g)) = r.take(&pattern) {
+            r.verb(at, &["pon", "convierte", "iguala", "sube", "baja"]);
+            let (Some(own), Some(other)) = (file(&g[1]), file(&g[2])) else { return None };
+            let mut s = step(crate::audio::USUAL_LUFS);
+            s["like"] = json!(other);
+            r.add(at, s);
+            return Some(own);
+        }
+    }
+    let target = format!(r"(?: (?:(?:al?|en|de|con|unos|menos|volumen|nivel) )*{T} lufs\b| (?:a|en) (?:menos )?{T}\b)?");
+    let place = r"(?: (?:al?|para|de|con)(?: el| la)?(?: (?:volumen|nivel) (?:de|para))?(?: el| la| un)? (radio|tele|television|tv|podcasts?|youtube|spotify|redes(?: sociales)?|instagram|tiktok)\b)?";
+    let known = |g: &str, given: &str| -> f64 { if !given.is_empty() { -n(given).clamp(5.0, 40.0) } else { match g { "radio" | "tele" | "television" | "tv" => -23.0, "" | "podcast" | "podcasts" => crate::audio::USUAL_LUFS, _ => -14.0 } } };
+    let plural = r"(?: (?:(?:los|las|estos|estas) \d+(?: (?:audios|archivos|grabaciones|pistas|partes|trozos))?|de|entre|el|la|los|las|a los|a las|a todos|a estos|estos|estas|todos|todas|esos|audios?|archivos?|grabacion(?:es)?|pistas?|ellos|partes?|trozos?|cada|uno|una)\b)*";
+    let mut all: Vec<(usize, Value)> = Vec::new();
+    r.take_all(&format!(r"\b(iguala|normaliza|nivela)(?: (?:el|los|su|mi|un|bien) ?)?(?: ?(?:volumen(?:es)?|niveles|nivel|sonido|audio))?{plural}{target}{place}(?: (?:al?|con el) mismo (?:volumen|nivel)\b)?"), |r, at, g| {
+        r.verb(at, &["iguala", "normaliza", "nivela"]);
+        let mut s = step(known(&g[4], if g[2].is_empty() { &g[3] } else { &g[2] }));
+        if g[1] == "nivela" { s["level"] = json!(true); }
+        if g[1] == "iguala" { s["each"] = json!(true); }
+        all.push((at, s));
+        true
+    });
+    // «Ponlo al volumen de la radio», «a -14 LUFS», «todos al mismo volumen».
+    r.take_all(&format!(r"\b(?:(?:el |su )?(?:volumen|nivel) )?(?:al?|en|con)(?: el)?(?: menos)? {T} lufs\b|\b(?:(?:al?|con) )?(?:el )?(?:mismo )?(?:volumen|nivel) (?:de|para)(?: el| la| un)? (radio|tele|television|tv|podcasts?|youtube|spotify|redes(?: sociales)?|instagram|tiktok)\b|\b(?:al|con el|el) mismo volumen\b"), |r, at, g| {
+        r.verb(at, &["pon", "convierte", "sube", "baja", "iguala", "normaliza"]);
+        let v = if g[2].is_empty() && g[1].is_empty() { crate::audio::USUAL_LUFS } else { known(&g[2], &g[1]) };
+        match all.last_mut() { Some((_, s)) => s["value"] = json!(v), None => { let mut s = step(v); if g[0].contains("mismo") { s["each"] = json!(true); } all.push((at, s)); } }
+        true
+    });
+    if let Some((at, _)) = all.last() {
+        r.verb(*at, &["pon", "convierte"]);
+        // «Que los tres suenen igual».
+        r.take_all(r"\b(?:los|las) (\d+)\b", |_, _, g| n(&g[1]) as usize == files.len());
+    }
+    // Dicho de dos maneras es una sola cosa.
+    if let Some((at, mut first)) = all.first().cloned() { for (_, s) in &all[1..] { if s["level"] == true { first["level"] = json!(true); } if s["value"] != json!(crate::audio::USUAL_LUFS) { first["value"] = s["value"].clone(); } } r.add(at, first); }
+    None
+}
+
+/// «Fundido de entrada de 2 segundos», «fundido de salida», «un fundido entre ellos».
+fn fades(r: &mut Reader) {
+    let t = format!(r"(?: ,)?(?: (?:de|en|con|durante|a|unos|cada uno|que dure))+ {T} segundos?");
+    if let Some((at, g)) = r.take(&format!(r"\b(?:con |y )*(?:un |una )?fundidos?(?: (?:cruzado|encadenado))?(?: de {T} segundos?)?(?: (?:cruzado|entre (?:ellos|ellas|medias|uno y otro|cada uno|(?:los |cada |las )?(?:\d+ )?(?:audios?|archivos?|partes|trozos|pistas)(?: y audio)?)))(?:{t})?")) {
+        r.verb(at, &["pon"]);
+        let seconds = [&g[1], &g[2]].into_iter().find(|v| !v.is_empty()).map_or(1.0, |v| n(v));
+        r.add(at, json!({ "kind": "cross", "value": seconds }));
+    }
+    let side = r"(entrada|salida|principio|final|inicio)";
+    let mut found: Vec<(usize, f64, bool)> = Vec::new();
+    let mut add = |at: usize, side: &str, seconds: &str| { let start = !["salida", "final"].contains(&side); let v = if seconds.is_empty() { 2.0 } else { n(seconds) }; if !found.iter().any(|(_, _, s)| *s == start) { found.push((at, v, start)); } };
+    // Entrada y salida a la vez: «fundido de entrada y de salida de 1 segundo».
+    r.take_all(&format!(r"\bfundidos?(?: de {T} segundos?)? (?:de |al? |del |en |la |el )*{side}(?:{t})? y(?: (?:un|otro|fundido|de|al?|del|en|la|el|pon))*(?: {T}(?: segundos?)?(?: (?:de|al?|del|en|la|el))*)? {side}(?:{t}| (?:de|en) {T}\b)?"), |r, at, g| {
+        // «Fundido de entrada y quita el final» no es otro fundido.
+        r.verb(at, &["pon", "convierte"]);
+        let both = [&g[1], &g[3], &g[4], &g[6], &g[7]].into_iter().find(|v| !v.is_empty()).cloned().unwrap_or_default();
+        add(at, &g[2], if !g[3].is_empty() { &g[3] } else if !g[1].is_empty() { &g[1] } else { &both });
+        add(at, &g[5], if !g[4].is_empty() { &g[4] } else if !g[6].is_empty() { &g[6] } else if !g[7].is_empty() { &g[7] } else { &both });
+        true
+    });
+    r.take_all(&format!(r"\b(?:{T} segundos? de )?fundidos?(?: de {T} segundos?)? (?:de |al? |del |en |la |el )*{side}(?: del? (?:el )?(?:audio|final|principio))?(?:{t})?"), |r, at, g| {
+        r.verb(at, &["pon", "convierte"]);
+        add(at, &g[3], [&g[1], &g[2], &g[4]].into_iter().find(|v| !v.is_empty()).map_or("", |v| v));
+        true
+    });
+    // «Júntalos con un fundido de medio segundo»: es entre ellos.
+    if r.verbs.iter().any(|(_, v, _)| *v == "une") { if let Some((at, g)) = r.take(&format!(r"\bfundido\b(?:{t})?")) { r.add(at, json!({ "kind": "cross", "value": if g[1].is_empty() { 1.0 } else { n(&g[1]) } })); } }
+    // «Ponle fundidos»: los dos.
+    r.take_all(&format!(r"\bfundidos(?:{t})?|\bfundido(?:{t})? (?:por los dos lados|en los dos extremos|en ambos (?:lados|extremos))"), |r, at, g| { r.verb(at, &["pon"]); for side in ["entrada", "salida"] { add(at, side, if g[1].is_empty() { &g[2] } else { &g[1] }); } true });
+    let Some(at) = found.iter().map(|(at, _, _)| *at).min() else { return };
+    let mut step = json!({ "kind": "fade", "value": null });
+    for (_, v, start) in found { step[if start { "in" } else { "out" }] = json!(v.clamp(0.0, 60.0)); }
+    r.add(at, step);
+}
+
+/// «Quita los silencios del principio y del final», «recorta las pausas de más de un segundo», «déjalas en medio segundo».
+fn silences(r: &mut Reader) {
+    let (start, end) = (r"(?:del?|al?|en) (?:el )?(?:principio|inicio|comienzo)|inicial(?:es)?", r"(?:del?|al?|en) (?:el )?final|finales");
+    let place = format!(r"(?: ({start}|{end})(?: y (?:los |el )?({start}|{end}|final))?)?");
+    r.take_all(&format!(r"\b(?:(?:todos|los|las|el|la|todas) )*(?:(?:trozos?|partes?|tramos?) (?:de|en|con) )?silencios?(?: (?:que haya|que hay|que tiene|que tenga|(larg[oa]s?)|entre (?:las )?(?:frases|palabras)|de en medio|de enmedio))*{place}(?: (?:de |que duren |superiores a |mayores de |mayores a )*(?:mas de |mas que )?{T} segundos?)?(?: (?:o mas))?(?: (?:en|a|de)(?: como (?:mucho|maximo))? {T} segundos?(?: como (?:mucho|maximo))?)?"), |r, at, g| {
+        let verb = r.action(at);
+        // «Deja las pausas en medio segundo» las acorta; sin cifra, no se sabe qué se pide.
+        let (limit, keep) = if verb == Some("quita") { (&g[4], &g[5]) } else if ["convierte", "baja", "pon"].contains(&verb.unwrap_or("")) && (!g[4].is_empty() || !g[5].is_empty() || verb == Some("baja")) { if g[5].is_empty() { (&g[5], &g[4]) } else { (&g[4], &g[5]) } } else { return false };
+        r.verb(at, &["quita", "convierte", "baja", "pon"]);
+        let first = |t: &str| ["principio", "inici", "comienzo"].iter().any(|w| t.contains(w));
+        let value = match (g[2].as_str(), g[3].as_str()) { ("", _) => "all", (a, "") => if first(a) { "start" } else { "end" }, (a, b) if first(a) != first(b) => "ends", (a, _) => if first(a) { "start" } else { "end" } };
+        let mut step = json!({ "kind": "silence", "value": value });
+        if limit.is_empty() && !g[1].is_empty() { step["min"] = json!(1.0); }
+        if !limit.is_empty() { step["min"] = json!(n(limit).clamp(0.1, 60.0)); }
+        if !keep.is_empty() { step["keep"] = json!(n(keep).clamp(0.0, 10.0)); }
+        r.add(at, step);
+        true
+    });
+}
+
+/// Lo que va con la unión: el fundido entre los audios y el volumen igualado de cada uno. True si no hay nada que unir.
+fn gather(r: &mut Reader) -> bool {
+    let merge = r.steps.iter().find(|(_, s)| s["kind"] == "merge").map(|(at, s)| (*at, s["files"].as_array().is_none_or(|f| !f.iter().any(|x| x == ""))));
+    let mut lost = false;
+    let mut extra = Map::new();
+    let mut late = Vec::new();
+    r.steps.retain_mut(|(at, s)| {
+        let kind = s["kind"].as_str().unwrap_or("").to_string();
+        let each = s.as_object_mut().unwrap().remove("each").is_some();
+        match (kind.as_str(), merge) {
+            ("cross", None) => { lost = true; false }
+            ("cross", _) => { extra.insert("cross".into(), s["value"].clone()); false }
+            ("normalize", Some((place, _))) if s["level"].is_null() && s["like"].is_null() && (each || *at < place) => { extra.insert("lufs".into(), s["value"].clone()); false }
+            // Antes de unir archivos todavía no hay un audio al que ponerle el fundido.
+            ("fade", Some((place, true))) if *at < place => { late.push((place + 1, s.clone())); false }
+            _ => true,
+        }
+    });
+    r.steps.extend(late);
+    if let Some((_, s)) = r.steps.iter_mut().find(|(_, s)| s["kind"] == "merge") { for (k, v) in extra { s[k] = v; } }
+    lost
 }
 
 /// «une @a y @b», «@a delante y @b detrás de @c», «los tres audios», «uno en cada canal».
@@ -517,6 +669,10 @@ pub fn in_words(step: &Value) -> Option<String> {
             out
         }
         "eq" => { let mut list = bands_in_words(&step["bands"]); if let Some(m) = step["metal"].as_f64().filter(|m| *m != 0.0) { list.push(format!("pon {}brillo metálico {} dB", if m < 0.0 { "menos " } else { "" }, short(m.abs()))); } if list.is_empty() { return None; } list.join(" y ") }
+        "fade" => { let side = |key: &str, name: &str| step[key].as_f64().filter(|v| *v > 0.0).map(|v| format!("fundido de {name} de {} segundos", short(v))); format!("pon {}", [side("in", "entrada"), side("out", "salida")].into_iter().flatten().collect::<Vec<_>>().join(" y ")) }
+        "normalize" if step["like"].is_string() => return None,
+        "normalize" => format!("{} el volumen a {} lufs", if step["level"] == true { "nivela" } else { "normaliza" }, short(v.abs())),
+        "silence" => format!("quita los silencios{}{}{}", match text { "start" => " del principio", "end" => " del final", "ends" => " del principio y del final", _ => "" }, step["min"].as_f64().map(|m| format!(" de más de {} segundos", short(m))).unwrap_or_default(), step["keep"].as_f64().map(|m| format!(" en {} segundos", short(m))).unwrap_or_default()),
         "volume" => format!("{} el volumen un {} por ciento", if v > 0.0 { "sube" } else { "baja" }, short(v.abs())),
         "trim_start" => format!("quita los primeros {} segundos", short(v)),
         "trim_end" => format!("quita los últimos {} segundos", short(v)),
@@ -629,5 +785,28 @@ mod tests {
         assert_eq!(split_points("4 partes", 40.0), [10.0, 20.0, 30.0]);
         assert_eq!(split_points("20; 5; 90", 40.0), [5.0, 20.0]);
         assert_eq!((keep_span("0%-75%", 40.0), keep_span("-10", 40.0), keep_span("10-90", 40.0), keep_span("50-60", 40.0)), (Some([0.0, 30.0]), Some([30.0, 40.0]), Some([10.0, 40.0]), None));
+    }
+
+    #[test]
+    fn fundidos_volumen_y_silencios() {
+        let files: Vec<String> = ["/x/uno.wav", "/x/dos.wav"].iter().map(|f| f.to_string()).collect();
+        let steps = |said: &str| { let r = read(&crate::voxi_guide::interpret(said, &[]), &files, false); assert!(r.left.is_empty() && !r.unclear, "{said}: {r:?}"); json!(r.steps) };
+        for (said, wanted) in [
+            ("ponle un fundido de entrada de 2 segundos y otro de salida de 3", json!([{ "kind": "fade", "value": null, "in": 2.0, "out": 3.0 }])),
+            ("que se apague poco a poco al final, en 4 segundos", json!([{ "kind": "fade", "value": null, "out": 4.0 }])),
+            ("ponle un fundido de salida y quita los 5 primeros segundos", json!([{ "kind": "trim_start", "value": 5.0 }, { "kind": "fade", "value": null, "out": 2.0 }])),
+            ("normaliza a -14 y ponle eco", json!([{ "kind": "effect", "value": "echo" }, { "kind": "normalize", "value": -14.0 }])),
+            ("déjalo al volumen de la radio", json!([{ "kind": "normalize", "value": -23.0 }])),
+            ("une los dos audios con un fundido entre ellos de 2 segundos y con el mismo volumen", json!([{ "kind": "merge", "value": "append", "files": files, "cross": 2.0, "lufs": -16.0 }])),
+            ("quita los silencios del principio y del final", json!([{ "kind": "silence", "value": "ends" }])),
+            ("recorta las pausas de más de un segundo", json!([{ "kind": "silence", "value": "all", "min": 1.0 }])),
+            ("deja las pausas en medio segundo", json!([{ "kind": "silence", "value": "all", "keep": 0.5 }])),
+            ("quita los 2 primeros segundos de silencio", json!([{ "kind": "trim_start", "value": 2.0 }])),
+        ] { assert_eq!(steps(said), wanted, "{said}"); }
+        // Se cambia el primero, con el volumen del segundo.
+        let r = read("pon uno.wav al mismo volumen que dos.wav", &files, false);
+        assert_eq!((r.input.as_deref(), r.steps[0]["like"].as_str()), (Some("/x/uno.wav"), Some("/x/dos.wav")));
+        // Lo que Voxi apunta al ver un paso se entiende después.
+        for step in [json!({ "kind": "fade", "value": null, "in": 1.0, "out": 2.5 }), json!({ "kind": "normalize", "value": -14.0 }), json!({ "kind": "normalize", "value": -16.0, "level": true }), json!({ "kind": "silence", "value": "ends" }), json!({ "kind": "silence", "value": "all", "min": 1.0, "keep": 0.5 })] { assert_eq!(steps(&in_words(&step).unwrap()), json!([step])); }
     }
 }

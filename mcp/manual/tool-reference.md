@@ -20,7 +20,7 @@ Los campos `cinema_project`, `scene_id`, `track_name`, `position_seconds` y `tar
 ## Audio y texto
 
 - `voice_analyze_audio`: duración y onda.
-- `voice_render_audio`: recortes, volumen y efectos.
+- `voice_render_audio`: recortes, volumen, efectos, fundidos (`fade_in`, `fade_out`), volumen igualado (`lufs`, `like`, `level`) y silencios (`silence`).
 - `voice_convert_audio`: perfiles del catálogo.
 - `voice_merge_audio`: concatenación o mezcla.
 - `voice_split_audio`: división por segundos.

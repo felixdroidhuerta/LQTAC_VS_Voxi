@@ -43,10 +43,12 @@ pub fn path_str(p: &Path) -> String {
 }
 
 // ---------- análisis ----------
+/// Lo más largo que se lee de un audio: dos horas.
+const MAX_SECONDS: u32 = 7200;
 pub async fn analyze(layout: &Layout, msg: &Value) -> R<Value> {
     let source = existing_file(s(msg, "input_path").or_else(|| s(msg, "path")).as_deref())?;
     let rate = 8000u32;
-    let raw = ffmpeg_run(layout, vec!["-t".into(), "900".into(), "-i".into(), path_str(&source), "-ar".into(), rate.to_string(), "-c:a".into(), "pcm_s16le".into(), "-bitexact".into(), "-f".into(), "wav".into(), "pipe:1".into()], 120, "leer el audio").await?;
+    let raw = ffmpeg_run(layout, vec!["-t".into(), MAX_SECONDS.to_string(), "-i".into(), path_str(&source), "-ar".into(), rate.to_string(), "-c:a".into(), "pcm_s16le".into(), "-bitexact".into(), "-f".into(), "wav".into(), "pipe:1".into()], 120, "leer el audio").await?;
     // La cabecera WAV dice cuántos canales tiene; los datos empiezan tras el bloque «data».
     let count = raw.get(22..24).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).unwrap_or(1).max(1);
     let start = raw.windows(4).take(512).position(|w| w == b"data").map(|i| i + 8).unwrap_or(raw.len()).min(raw.len());
@@ -66,11 +68,76 @@ pub async fn analyze(layout: &Layout, msg: &Value) -> R<Value> {
             if left.iter().zip(&right).any(|(l, r)| (l - r).abs() > 0.01) { channels = vec![left, right]; }
         }
     }
-    Ok(json!({ "path": path_str(&source), "duration": (duration * 1000.0).round() / 1000.0, "sample_rate": rate, "peaks": peaks, "channels": channels }))
+    let mut result = json!({ "path": path_str(&source), "duration": (duration * 1000.0).round() / 1000.0, "sample_rate": rate, "peaks": peaks, "channels": channels });
+    if msg["loudness"] == true { result["loudness"] = json!(loudness(layout, &source).await?); }
+    if msg["silence"].is_object() { result["silences"] = json!(silent_cuts(&levels(&samples, rate), duration, &msg["silence"]).iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>()); }
+    Ok(result)
 }
 
 pub async fn duration(layout: &Layout, path: &Path) -> f64 {
     analyze(layout, &json!({ "input_path": path_str(path), "peaks": false })).await.ok().and_then(|v| v["duration"].as_f64()).unwrap_or(0.0)
+}
+
+// ---------- volumen percibido y silencios ----------
+/// Volumen al que se iguala si no se dice otro: el habitual de voces y podcasts.
+pub const USUAL_LUFS: f64 = -16.0;
+/// Un filtro para que ningún pico pase de -1,5 dB sin que cambie el resto.
+const NO_CLIPPING: &str = "alimiter=limit=0.84:level=0:latency=1";
+
+/// Volumen percibido (EBU R128, en LUFS) de lo que sale del grafo `graph`, cuya salida es `[outa]`. None si es todo silencio.
+async fn measure(layout: &Layout, source: &Path, graph: &str) -> R<Option<f64>> {
+    let exe = ffmpeg(layout)?;
+    // Una voz en mono suena por los dos altavoces: se mide así para que quede igual que las que van en estéreo.
+    let args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "info", "-i", &path_str(source), "-filter_complex", &format!("{graph};[outa]ebur128=dualmono=1:framelog=quiet[medida]"), "-map", "[medida]", "-f", "null", "-"].iter().map(|a| a.to_string()).collect();
+    let out = run(&exe, &args, None, &[], 300).await?;
+    if out.status != 0 { return err(format!("No se pudo medir el volumen. {}", tail(&out.stderr, 600))); }
+    let found = out.stderr.rfind("Integrated loudness").and_then(|at| out.stderr[at..].split("I:").nth(1)).and_then(|t| t.split_whitespace().next()).and_then(|t| t.parse::<f64>().ok());
+    Ok(found.filter(|v| *v > -69.0))
+}
+pub async fn loudness(layout: &Layout, source: &Path) -> R<Option<f64>> { measure(layout, source, "[0:a:0]anull[outa]").await }
+/// Filtros que llevan un audio de `now` a `target` LUFS.
+fn to_loudness(now: Option<f64>, target: f64) -> Vec<String> {
+    // Un silencio no se puede igualar, y subir más de 40 dB solo subiría el ruido.
+    let Some(now) = now else { return Vec::new() };
+    vec![format!("volume={:.2}dB", (target - now).clamp(-60.0, 40.0)), NO_CLIPPING.into()]
+}
+pub async fn is_mono(layout: &Layout, source: &Path) -> bool {
+    ffmpeg_run(layout, ["-t", "0.1", "-i", &path_str(source), "-map", "0:a:0", "-c:a", "pcm_s16le", "-bitexact", "-f", "wav", "pipe:1"].iter().map(|a| a.to_string()).collect(), 30, "leer el audio").await.is_ok_and(|raw| raw.get(22..24) == Some(&[1, 0]))
+}
+/// De mono a estéreo con el mismo volumen: la conversión normal de FFmpeg baja 3 dB.
+const BOTH_SIDES: &str = "pan=stereo|c0=c0|c1=c0";
+
+const STEP: f64 = 0.02;
+/// Volumen de cada 20 ms, en dB.
+fn levels(samples: &[i16], rate: u32) -> Vec<f64> {
+    samples.chunks((rate as f64 * STEP) as usize).map(|c| { let power = c.iter().map(|v| (*v as f64 / 32768.0).powi(2)).sum::<f64>() / c.len() as f64; (10.0 * power.max(1e-10).log10()).max(-100.0) }).collect()
+}
+/// Tramos que hay que quitar para que no haya silencios. `where`: all, ends, start o end; `min`: segundos a partir de los
+/// que una pausa sobra; `keep`: lo que se deja de ella. El umbral depende de la grabación: con ruido de fondo, está más alto.
+fn silent_cuts(levels: &[f64], duration: f64, options: &Value) -> Vec<(f64, f64)> {
+    let mut sorted = levels.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let at = |part: f64| sorted.get(((sorted.len().max(1) - 1) as f64 * part) as usize).copied().unwrap_or(-100.0);
+    let (floor, loud) = (at(0.05), at(0.95));
+    if loud <= -60.0 { return Vec::new(); }
+    let limit = (floor + 6.0).max(loud - 35.0).min(loud - 15.0);
+    let place = s(options, "where").unwrap_or_else(|| "all".into());
+    let keep = f(options, "keep").unwrap_or(0.25).clamp(0.0, 10.0);
+    let min = f(options, "min").unwrap_or(0.5).max(keep).max(0.1);
+    let mut cuts = Vec::new();
+    let mut i = 0;
+    while i < levels.len() {
+        if levels[i] > limit { i += 1; continue; }
+        let from = i;
+        while i < levels.len() && levels[i] <= limit { i += 1; }
+        let (a, b) = (from as f64 * STEP, (i as f64 * STEP).min(duration));
+        // Se deja un poco antes y después de la voz, para no comerse la primera ni la última letra.
+        let cut = if from == 0 { (["all", "ends", "start"].contains(&place.as_str())).then_some((0.0, b - 0.06)) }
+            else if i == levels.len() { (["all", "ends", "end"].contains(&place.as_str())).then_some((a + 0.15, duration)) }
+            else { (place == "all" && b - a >= min).then_some((a + keep * 0.6, b - keep * 0.4)) };
+        if let Some((a, b)) = cut.filter(|(a, b)| b - a >= 0.05) { cuts.push(((a * 1000.0).round() / 1000.0, (b * 1000.0).round() / 1000.0)); }
+    }
+    cuts
 }
 
 // ---------- efectos ----------
@@ -157,6 +224,16 @@ pub fn clean_cuts(value: Option<&Value>, duration: f64) -> Vec<(f64, f64)> {
     merged
 }
 
+/// Aparición y desaparición progresivas, en un audio que dura `length` segundos. Igual que `fadeLevel` en src/app.js.
+fn fades(msg: &Value, length: f64) -> Vec<String> {
+    let seconds = |key: &str| f(msg, key).unwrap_or(0.0).clamp(0.0, length);
+    let (fade_in, fade_out) = (seconds("fade_in"), seconds("fade_out"));
+    let mut filters = Vec::new();
+    if fade_in >= 0.01 { filters.push(format!("afade=t=in:st=0:d={fade_in:.3}")); }
+    if fade_out >= 0.01 { filters.push(format!("afade=t=out:st={:.3}:d={fade_out:.3}", (length - fade_out).max(0.0))); }
+    filters
+}
+
 fn codec_for(profile: Option<&str>, wav: bool) -> R<Vec<&'static str>> {
     Ok(match profile {
         None if wav => vec!["-codec:a", "pcm_s16le", "-f", "wav"],
@@ -183,8 +260,16 @@ fn keep_tags(source: &Path, input: usize, mp3: bool) -> Vec<String> {
 pub async fn render(layout: &Layout, msg: &Value) -> R<Value> {
     let source = existing_file(s(msg, "input_path").as_deref())?;
     let dur = match f(msg, "duration") { Some(d) if d > 0.0 => d, _ => duration(layout, &source).await };
-    let cuts = clean_cuts(msg.get("cuts"), dur);
-    let filters = effect_filters(msg);
+    let mut cuts = clean_cuts(msg.get("cuts"), dur);
+    let mut silences = 0;
+    if msg["silence"].is_object() {
+        let found = analyze(layout, &json!({ "input_path": path_str(&source), "peaks": false, "silence": msg["silence"] })).await?["silences"].clone();
+        silences = found.as_array().map_or(0, Vec::len);
+        let all: Vec<Value> = found.as_array().into_iter().flatten().cloned().chain(cuts.iter().map(|(a, b)| json!([a, b]))).collect();
+        cuts = clean_cuts(Some(&json!(all)), dur);
+    }
+    let length = dur - cuts.iter().map(|(a, b)| b - a).sum::<f64>();
+    let mut filters = effect_filters(msg);
     let mut parts = Vec::new();
     let mut chain = "[0:a]".to_string();
     if !cuts.is_empty() {
@@ -203,17 +288,34 @@ pub async fn render(layout: &Layout, msg: &Value) -> R<Value> {
             if labels.len() == 1 { chain = labels[0].clone(); } else { parts.push(format!("{}concat=n={}:v=0:a=1[joined]", labels.join(""), labels.len())); chain = "[joined]".into(); }
         }
     }
-    parts.push(if filters.is_empty() { format!("{chain}anull[outa]") } else { format!("{chain}{}[outa]", filters.join(",")) });
+    // Primero los efectos, que cambian el volumen; después se iguala y, al final, los fundidos.
+    let graph = |filters: &[String]| { let mut parts = parts.clone(); parts.push(if filters.is_empty() { format!("{chain}anull[outa]") } else { format!("{chain}{}[outa]", filters.join(",")) }); parts.join(";") };
+    let mut before = None;
+    if msg["level"] == true {
+        // Las partes flojas suben hasta 14 veces; para que lleguen, el audio parte de un volumen normal.
+        let now = measure(layout, &source, &graph(&filters)).await?;
+        before = now;
+        filters.extend(to_loudness(now, USUAL_LUFS));
+        filters.push("dynaudnorm=f=250:g=11:m=14:p=0.6:t=0.01".into());
+    }
+    let like = match s(msg, "like").filter(|p| !p.is_empty()) { Some(p) => loudness(layout, &existing_file(Some(&p))?).await?, None => None };
+    if let Some(target) = like.or(f(msg, "lufs").or((msg["level"] == true).then_some(USUAL_LUFS))) {
+        let now = measure(layout, &source, &graph(&filters)).await?;
+        before = before.or(now);
+        filters.extend(to_loudness(now, target.clamp(-40.0, -5.0)));
+    }
+    filters.extend(fades(msg, length));
     let output = match s(msg, "output_path") { Some(p) => PathBuf::from(p), None => output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| "edited_audio".into()), ".mp3") };
     if output == source { return err("Elige un archivo de destino distinto del audio de origen."); }
     let profile = s(msg, "profile");
     let codec = codec_for(profile.as_deref(), s(msg, "output_format").as_deref() == Some("wav"))?;
-    let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source), "-filter_complex".into(), parts.join(";"), "-map".into(), "[outa]".into()];
+    if codec.contains(&"-ac") && is_mono(layout, &source).await { filters.push(BOTH_SIDES.into()); }
+    let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source), "-filter_complex".into(), graph(&filters), "-map".into(), "[outa]".into()];
     args.extend(keep_tags(&source, 0, codec.contains(&"libmp3lame")));
     args.extend(codec.iter().map(|c| c.to_string()));
     args.push(path_str(&output));
     ffmpeg_run(layout, args, 300, "aplicar la edición").await?;
-    Ok(json!({ "path": path_str(&output), "bytes": file_size(&output), "duration": dur, "cuts": cuts.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(), "effect": s(msg, "effect").unwrap_or_else(|| "none".into()) }))
+    Ok(json!({ "path": path_str(&output), "bytes": file_size(&output), "duration": dur, "cuts": cuts.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(), "silences": silences, "loudness": before, "removed": ((dur - length) * 100.0).round() / 100.0, "effect": s(msg, "effect").unwrap_or_else(|| "none".into()) }))
 }
 
 pub async fn merge(layout: &Layout, msg: &Value) -> R<Value> {
@@ -226,13 +328,33 @@ pub async fn merge(layout: &Layout, msg: &Value) -> R<Value> {
     let output = output_file(&layout.outputs, &s(msg, "name").unwrap_or_else(|| "audio_fusionado".into()), ".mp3");
     let mut args = vec!["-y".to_string()];
     for src in &sources { args.push("-i".into()); args.push(path_str(src)); }
-    let labels: String = (0..sources.len()).map(|i| format!("[{i}:a]")).collect();
+    // Cada audio llega con su volumen igualado, si se pide, y los que van en mono suben a estéreo sin perder volumen.
+    let mut mono = Vec::new();
+    for src in &sources { mono.push(is_mono(layout, src).await); }
+    let widen = !stereo && mono.contains(&false);
+    let cross = if mode == "append" || mode == "concat" || mode.is_empty() { f(msg, "cross").unwrap_or(0.0).clamp(0.0, 30.0) } else { 0.0 };
+    let (mut before, mut labels) = (Vec::new(), Vec::new());
+    for (i, src) in sources.iter().enumerate() {
+        let mut filters = Vec::new();
+        if let Some(target) = f(msg, "lufs") { filters.extend(to_loudness(loudness(layout, src).await?, target.clamp(-40.0, -5.0))); }
+        if widen && mono[i] { filters.push(BOTH_SIDES.into()); }
+        if cross > 0.0 { filters.push(format!("aresample=44100,aformat=sample_fmts=fltp:channel_layouts={}", if widen { "stereo" } else { "mono" })); }
+        if filters.is_empty() { labels.push(format!("[{i}:a]")); } else { before.push(format!("[{i}:a]{}[v{i}]", filters.join(","))); labels.push(format!("[v{i}]")); }
+    }
     let graph = if stereo {
         // Cada audio en mono y con la misma duración, para que ninguno se corte.
         let longest = f64::max(duration(layout, &sources[0]).await, duration(layout, &sources[1]).await);
-        let side = |i: usize| format!("[{i}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,apad=whole_dur={longest:.3}[c{i}]");
+        let side = |i: usize| format!("{}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,apad=whole_dur={longest:.3}[c{i}]", labels[i]);
         format!("{};{};[c0][c1]join=inputs=2:channel_layout=stereo[outa]", side(0), side(1))
-    } else if mix { format!("{labels}amix=inputs={}:duration=longest:normalize=0[outa]", sources.len()) } else { format!("{labels}concat=n={}:v=0:a=1[outa]", sources.len()) };
+    } else if cross > 0.0 {
+        // El final de cada audio se funde con el principio del siguiente. Nunca más de medio audio.
+        let mut shortest = f64::MAX;
+        for src in &sources { shortest = shortest.min(duration(layout, src).await); }
+        let cross = cross.min(shortest / 2.0).max(0.02);
+        let last = labels.len() - 1;
+        (1..labels.len()).map(|i| format!("{}{}acrossfade=d={cross:.3}:c1=tri:c2=tri{}", if i == 1 { labels[0].clone() } else { format!("[x{}]", i - 1) }, labels[i], if i == last { "[outa]".to_string() } else { format!("[x{i}]") })).collect::<Vec<_>>().join(";")
+    } else if mix { format!("{labels}amix=inputs={}:duration=longest:normalize=0[outa]", sources.len(), labels = labels.concat()) } else { format!("{labels}concat=n={}:v=0:a=1[outa]", sources.len(), labels = labels.concat()) };
+    let graph = before.into_iter().chain([graph]).collect::<Vec<_>>().join(";");
     args.extend(["-filter_complex".into(), graph, "-map".into(), "[outa]".into(), "-codec:a".into(), "libmp3lame".into(), "-q:a".into(), "2".into(), path_str(&output)]);
     ffmpeg_run(layout, args, 300, "fusionar el audio").await?;
     Ok(json!({ "path": path_str(&output), "bytes": file_size(&output) }))
@@ -311,6 +433,7 @@ pub async fn convert(layout: &Layout, msg: &Value) -> R<Value> {
             let mut args = vec!["-y".to_string(), "-i".into(), path_str(&source)];
             if let Some(t) = &tags_from { args.extend(["-i".into(), path_str(t)]); }
             args.extend(["-map".into(), "0:a:0".into()]);
+            if options.windows(2).any(|o| o == ["-ac", "2"]) && is_mono(layout, &source).await { args.extend(["-af".into(), BOTH_SIDES.into()]); }
             args.extend(keep_tags(tags_from.as_deref().unwrap_or(&source), tags_from.is_some() as usize, ext == ".mp3"));
             args.extend(options.iter().map(|o| o.to_string()));
             args.push(path_str(&target));

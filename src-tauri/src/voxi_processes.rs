@@ -16,13 +16,15 @@ use std::sync::{Arc, Mutex};
 
 pub const MAX_STEPS: usize = 12;
 const MAX_PROCESSES: usize = 50;
-const KINDS: [(&str, &str); 16] = [("audio", "Usar un audio"), ("generate", "Generar voz"), ("effect", "Poner efecto"), ("eq", "Ecualizar"), ("volume", "Cambiar volumen"), ("trim_start", "Quitar del principio"), ("trim_end", "Quitar del final"), ("cut", "Quitar un tramo"), ("keep", "Quedarse con un tramo"), ("split", "Dividir en partes"), ("merge", "Unir o mezclar audios"), ("convert", "Convertir formato"), ("tags", "Poner etiquetas (título, artista…)"), ("transcribe", "Transcribir"), ("profile", "Crear perfil de voz (Qwen3)"), ("adapt", "Convertir perfil a Qwen3")];
+const KINDS: [(&str, &str); 19] = [("audio", "Usar un audio"), ("generate", "Generar voz"), ("effect", "Poner efecto"), ("eq", "Ecualizar"), ("volume", "Cambiar volumen"), ("normalize", "Igualar volumen"), ("fade", "Fundido de entrada o salida"), ("silence", "Quitar silencios"), ("trim_start", "Quitar del principio"), ("trim_end", "Quitar del final"), ("cut", "Quitar un tramo"), ("keep", "Quedarse con un tramo"), ("split", "Dividir en partes"), ("merge", "Unir o mezclar audios"), ("convert", "Convertir formato"), ("tags", "Poner etiquetas (título, artista…)"), ("transcribe", "Transcribir"), ("profile", "Crear perfil de voz (Qwen3)"), ("adapt", "Convertir perfil a Qwen3")];
 /// Idioma en que se habla en la muestra de un perfil.
 const LANGUAGES: [(&str, &str); 5] = [("es", "Español"), ("en", "Inglés"), ("fr", "Francés"), ("it", "Italiano"), ("de", "Alemán")];
 const EFFECTS: [(&str, &str); 5] = [("radio", "Radio / teléfono"), ("echo", "Eco"), ("robot", "Robot"), ("bitcrusher", "Bitcrusher"), ("warm", "Voz cálida")];
 const FORMATS: [(&str, &str); 14] = [("mp3", "MP3"), ("mp3_48k", "MP3 48 kHz"), ("mp3_mono_96", "MP3 mono 96 kbps"), ("mp3_8k", "MP3 8 kHz"), ("wav", "WAV"), ("wav_24k", "WAV 24 kHz mono"), ("wav_16k", "WAV 16 kHz mono"), ("wav_8k", "WAV 8 kHz mono"), ("ulaw_8k", "ULAW 8 kHz"), ("alaw_8k", "ALAW 8 kHz"), ("sln_8k", "SLN 8 kHz"), ("sln16", "SLN 16 kHz"), ("asterisk_pack", "Paquete Asterisk"), ("universal_pack", "MP3 y WAV")];
 
 const MERGES: [(&str, &str); 3] = [("append", "Uno tras otro"), ("mix", "A la vez"), ("stereo", "Uno en cada canal")];
+
+const SILENCES: [(&str, &str); 4] = [("all", "Todos"), ("ends", "Principio y final"), ("start", "Solo el principio"), ("end", "Solo el final")];
 
 pub struct Processes { file: PathBuf, list: Mutex<Vec<Value>> }
 
@@ -64,13 +66,16 @@ pub fn label(step: &Value) -> String {
         }
         "keep" => match text.split_once('-') { Some(("", b)) => format!("Dejar solo los últimos {b} s"), Some((a, b)) if a.contains('%') || b.contains('%') => format!("Dejar solo del {a} al {b} del audio"), Some((a, b)) => format!("Dejar solo de {a} a {b} s"), None => String::new() },
         "split" => if let Some(t) = text.strip_prefix("cada ") { format!("Dividir cada {t} s") } else if text.ends_with("partes") { format!("Dividir en {text} iguales") } else { format!("Dividir en los segundos {text}") },
-        "merge" if merge_files(step) == [""] => "Unirlas en un solo audio".into(),
-        "merge" => { let files: Vec<String> = merge_files(step).iter().map(|f| if f.is_empty() { "el audio de ese momento".into() } else { voxi_files::file_name(f).to_string() }).collect(); format!("{}{}", match text { "mix" => "Mezclar", "stereo" => "Poner uno en cada canal", _ => "Unir" }, if files.is_empty() { " los audios que adjuntes".into() } else { format!(": {}", files.join(if text == "append" { " → " } else { ", " })) }) }
+        "merge" if merge_files(step) == [""] => format!("Unirlas en un solo audio{}", joined(step)),
+        "merge" => { let files: Vec<String> = merge_files(step).iter().map(|f| if f.is_empty() { "el audio de ese momento".into() } else { voxi_files::file_name(f).to_string() }).collect(); format!("{}{}", match text { "mix" => "Mezclar", "stereo" => "Poner uno en cada canal", _ => "Unir" }, if files.is_empty() { " los audios que adjuntes".into() } else { format!(": {}", files.join(if text == "append" { " → " } else { ", " })) }) + &joined(step) }
         "tags" => {
             let (tags, cover) = (tags_in_words(&step["tags"]), step["cover"].as_str().map(|c| format!("la carátula {}", voxi_files::file_name(c))));
             match cover { Some(c) if tags.is_empty() => format!("Poner {c}"), Some(c) => format!("Escribir {tags} y poner {c}"), None => format!("Escribir {tags}") }
         }
         "volume" => format!("Volumen {:+} %", amount(step)),
+        "normalize" => match step["like"].as_str() { Some(f) => format!("Igualar el volumen al de «{}»", voxi_files::file_name(f)), None => format!("{} el volumen a {} LUFS", if step["level"] == true { "Nivelar las partes e igualar" } else { "Igualar" }, amount(step)) },
+        "fade" => { let side = |key: &str, name: &str| step[key].as_f64().filter(|v| *v > 0.0).map(|v| format!("de {name} de {v} s")); format!("Fundido {}", [side("in", "entrada"), side("out", "salida")].into_iter().flatten().collect::<Vec<_>>().join(" y ")) }
+        "silence" => format!("Quitar los silencios{}{}{}", match text { "start" => " del principio", "end" => " del final", "ends" => " del principio y del final", _ => "" }, step["min"].as_f64().map(|m| format!(" de más de {m} s")).unwrap_or_default(), step["keep"].as_f64().map(|k| format!(", dejando {k} s")).unwrap_or_default()),
         "trim_start" => format!("Quitar los primeros {} s", amount(step)),
         "trim_end" => format!("Quitar los últimos {} s", amount(step)),
         "cut" => span(step).map(|[a, b]| format!("Quitar de {a} a {b} s")).unwrap_or_default(),
@@ -79,6 +84,10 @@ pub fn label(step: &Value) -> String {
         "adapt" => if text.is_empty() { "Convertir a Qwen3 el perfil que digas".into() } else { format!("Convertir a Qwen3 el perfil «{text}»") },
         _ => String::new(),
     }
+}
+/// El fundido y el volumen con los que se unen los audios.
+fn joined(step: &Value) -> String {
+    format!("{}{}", step["cross"].as_f64().filter(|v| *v > 0.0).map(|v| format!(", con un fundido de {v} s entre ellos")).unwrap_or_default(), step["lufs"].as_f64().map(|v| format!(", con el volumen igualado a {v} LUFS")).unwrap_or_default())
 }
 pub fn tags_in_words(tags: &Value) -> String { tags.as_object().into_iter().flatten().filter_map(|(k, v)| Some(format!("{} «{}»", voxi_steps::tag_name(k), v.as_str().filter(|v| !v.is_empty())?))).collect::<Vec<_>>().join(", ") }
 /// Los audios de un paso «unir». Uno vacío es el que lleve el proceso en ese momento; sin ninguno, los que se adjunten.
@@ -133,6 +142,9 @@ fn checked(process: &Value) -> R<Value> {
             "convert" if named(&FORMATS, &text).is_some() => json!(text),
             "volume" if amount(step) != 0.0 => json!(amount(step).clamp(-90.0, 100.0)),
             "volume" => return bad("indica cuánto cambia el volumen."),
+            "normalize" => json!(if amount(step) == 0.0 { audio::USUAL_LUFS } else { -amount(step).abs().clamp(5.0, 40.0) }),
+            "silence" => json!(if named(&SILENCES, &text).is_some() { text.as_str() } else { "all" }),
+            "fade" => Value::Null,
             "trim_start" | "trim_end" if amount(step) > 0.0 => json!(amount(step)),
             "trim_start" | "trim_end" => return bad("indica cuántos segundos."),
             "cut" if span(step).is_some() => json!(text),
@@ -154,6 +166,9 @@ fn checked(process: &Value) -> R<Value> {
         let mut keep = |key: &str, low: f64, high: f64, usual: f64| if let Some(v) = given(key).filter(|v| *v != usual) { out[key] = json!(v.clamp(low, high)); };
         match kind {
             "effect" => { keep("intensity", 0.0, 150.0, 100.0); if text == "echo" { keep("echo_delay", 20.0, 1600.0, 650.0); } if text == "bitcrusher" { keep("bits", 3.0, 16.0, 4.0); } }
+            "fade" => { keep("in", 0.0, 60.0, 0.0); keep("out", 0.0, 60.0, 0.0); if out["in"].is_null() && out["out"].is_null() { return bad("indica cuántos segundos dura el fundido."); } }
+            "silence" => { keep("min", 0.1, 60.0, 0.5); keep("keep", 0.0, 10.0, 0.25); }
+            "normalize" => { if step["level"] == true { out["level"] = json!(true); } if let Some(p) = step["like"].as_str().filter(|p| !p.is_empty()) { out["like"] = json!(p); } }
             "eq" => {
                 keep("metal", -12.0, 12.0, 0.0);
                 let bands: serde_json::Map<String, Value> = voxi_steps::BANDS.iter().filter_map(|hz| { let key = format!("eq_{hz}"); let v = &step["bands"][&key]; v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().replace(',', ".").parse().ok())).filter(|v| v.abs() >= 0.1).map(|v| (key, json!(v.clamp(-12.0, 12.0)))) }).collect();
@@ -161,6 +176,8 @@ fn checked(process: &Value) -> R<Value> {
                 out["bands"] = Value::Object(bands);
             }
             "merge" => {
+                if text == "append" { keep("cross", 0.0, 30.0, 0.0); }
+                keep("lufs", -40.0, -5.0, 0.0);
                 let files = merge_files(step);
                 if (files.len() == 1 && !files[0].is_empty()) || (text == "stereo" && !files.is_empty() && files.len() != 2) || files.len() > 20 { return bad(if text == "stereo" { "para dos canales hacen falta dos audios." } else { "hacen falta al menos dos audios." }); }
                 out["files"] = json!(files);
@@ -271,7 +288,7 @@ pub async fn view(engine: &Engine) -> Value {
     all.extend(MATXA.iter().flat_map(|(_, v)| v.iter()).map(|v| format!("matxa|{v}")));
     let voices: Vec<Value> = all.iter().map(|v| { let code = v.split_once("edge|").map(|(_, c)| format!(" · {}", c.rsplit_once('-').map_or(c, |x| x.0))).unwrap_or_default(); json!([v, format!("{}{code}", voice_label(v).replace("la voz clonada ", "Voz clonada "))]) }).collect();
     let list: Vec<Value> = engine.voxi.processes.all().into_iter().map(|mut p| { p["labels"] = json!(steps(&p).iter().map(label).collect::<Vec<_>>()); p["needs_text"] = json!(needs_text(&p)); p["needs_profile"] = json!(needs_profile(&p)); p["needs_audio"] = json!(needs_audio(&p) || needs_files(&p)); p["asks_audio"] = json!(steps(&p).iter().any(asks_audio)); p }).collect();
-    json!({ "list": list, "options": { "kinds": pairs(&KINDS), "effects": pairs(&EFFECTS), "formats": pairs(&FORMATS), "merges": pairs(&MERGES), "bands": voxi_steps::BANDS, "voices": voices, "languages": pairs(&LANGUAGES), "profiles": profiles, "max": MAX_STEPS } })
+    json!({ "list": list, "options": { "kinds": pairs(&KINDS), "effects": pairs(&EFFECTS), "formats": pairs(&FORMATS), "merges": pairs(&MERGES), "silences": pairs(&SILENCES), "bands": voxi_steps::BANDS, "voices": voices, "languages": pairs(&LANGUAGES), "profiles": profiles, "max": MAX_STEPS } })
 }
 
 /// Argumentos de voz completos y comprobados (motor instalado, perfil existente).
@@ -351,7 +368,7 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
                 "merge" => {
                     let files = merge_files(step);
                     let list: Vec<String> = if files.is_empty() { attached.clone() } else { files.into_iter().flat_map(|f| if f.is_empty() { audios.clone() } else { vec![f] }).collect() };
-                    vec![audio::merge(layout, &json!({ "input_paths": list, "mode": step["value"], "name": "union" })).await?]
+                    vec![audio::merge(layout, &json!({ "input_paths": list, "mode": step["value"], "cross": step["cross"], "lufs": step["lufs"], "name": "union" })).await?]
                 }
                 "profile" => {
                     let name = match step["value"].as_str().filter(|n| !n.is_empty()).or(args["name"].as_str()) {
@@ -389,6 +406,8 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
         match result {
             Ok(values) => {
                 let value = values.first().cloned().unwrap_or(Value::Null);
+                // Lo que ha pasado de verdad: cuántos silencios había, a qué volumen estaba…
+                notes.extend(values.iter().filter_map(|v| v["note"].as_str().map(str::to_string)));
                 if is(step, "transcribe") { for v in &values { notes.push(format!("Transcripción: «{}»", v["text"].as_str().unwrap_or("").trim())); } }
                 else if is(step, "adapt") || is(step, "profile") { notes.push(crate::qwen_profile::report(&value)); }
                 else {
@@ -422,6 +441,20 @@ async fn on_audio(engine: &Engine, step: &Value, input: &str, last: Option<&str>
         "convert" => audio::convert(layout, &json!({ "input_path": input, "name": name, "profile": step["value"] })).await,
         "effect" | "eq" => audio::render(layout, &render(effect_args(step))).await,
         "volume" => audio::render(layout, &render(json!({ "volume": step["value"] }))).await,
+        "fade" => audio::render(layout, &render(json!({ "fade_in": step["in"], "fade_out": step["out"] }))).await,
+        "normalize" => {
+            let mut done = audio::render(layout, &render(json!({ "lufs": step["value"], "level": step["level"], "like": step["like"] }))).await?;
+            // Los archivos intermedios tienen nombres que la persona no ha visto.
+            let said = if original { format!("«{}»", voxi_files::file_name(input)) } else { "El audio".into() };
+            done["note"] = json!(match done["loudness"].as_f64() { Some(was) => format!("{} estaba a {} LUFS.", said, voxi_steps::short(was).replace('.', ",")), None => format!("{said} es todo silencio: no hay volumen que igualar.") });
+            Ok(done)
+        }
+        "silence" => {
+            let mut done = audio::render(layout, &render(json!({ "silence": { "where": step["value"], "min": step["min"], "keep": step["keep"] } }))).await?;
+            let seconds = voxi_steps::short(done["removed"].as_f64().unwrap_or(0.0)).replace('.', ",");
+            done["note"] = json!(match done["silences"].as_u64().unwrap_or(0) { 0 => "No he encontrado silencios que quitar.".to_string(), 1 => format!("He quitado un silencio: {seconds} segundos menos."), n => format!("He quitado {n} silencios: {seconds} segundos menos.") });
+            Ok(done)
+        }
         "tags" => audio::idtag(layout, &json!({ "input_path": input, "tags": step["tags"], "cover_path": step["cover"], "in_place": !original })).await,
         kind => {
             let duration = audio::duration(layout, Path::new(input)).await;

@@ -426,7 +426,7 @@
     renderSteps(); processForm.elements.name.focus();
   }
   function renderSteps() {
-    const { kinds, voices, effects, merges, bands, formats, profiles, languages, max } = processData.options;
+    const { kinds, voices, effects, merges, silences, bands, formats, profiles, languages, max } = processData.options;
     p$('[data-add]').disabled = editing.steps.length >= max;
     stepList.replaceChildren(...editing.steps.map((step, index) => {
       const row = el('li'), body = el('div', { className: 'voxi-step' });
@@ -464,6 +464,13 @@
         band('Metálico', () => step.metal, value => { step.metal = value; });
         body.append(grid, el('span', { textContent: 'dB, de −12 a 12' }));
       }
+      else if (step.kind === 'fade') { field('in', { type: 'number', min: 0, max: 60, step: .5, placeholder: '0' }, 'Fundido de entrada', 's de entrada'); field('out', { type: 'number', min: 0, max: 60, step: .5, placeholder: '0' }, 'Fundido de salida', 's de salida'); }
+      else if (step.kind === 'silence') { list(silences, 'Qué silencios'); field('min', { type: 'number', min: .1, max: 60, step: .1, placeholder: '0,5' }, 'Pausas de más de', 's o más'); field('keep', { type: 'number', min: 0, max: 10, step: .05, placeholder: '0,25' }, 'Lo que se deja', 's se dejan'); }
+      else if (step.kind === 'normalize') {
+        if (step.like) body.append(el('span', { textContent: `Como «${step.like.split(/[\\/]/).pop()}»` }));
+        else field('value', { type: 'number', min: -40, max: -5, placeholder: '-16' }, 'Volumen', 'LUFS (−16 voz, −14 redes, −23 radio)');
+        const even = el('input', { type: 'checkbox', checked: step.level === true }), line = el('label'); even.onchange = () => { step.level = even.checked; }; line.append(even, ' Nivelar las partes'); body.append(line);
+      }
       else if (step.kind === 'keep') field('value', { type: 'text', placeholder: '10-20' }, 'Tramo que se queda, en segundos', 's (inicio-fin; -10: los 10 últimos)');
       else if (step.kind === 'split') field('value', { type: 'text', className: 'wide', placeholder: '4 partes · cada 10 · 10; 25' }, 'Cómo dividir');
       else if (step.kind === 'merge') {
@@ -473,6 +480,8 @@
         const add = (text, run) => { const button = el('button', { type: 'button', className: 'button ghost', textContent: text }); button.onclick = run; body.append(button); };
         if (step.files.length) body.append(files); else body.append(el('span', { textContent: 'Los que adjunte al pedirlo' }));
         add('+ Archivo', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Audio que unir' }).catch(error => { processMessage.textContent = error.message; return { canceled: true }; }); if (!result.canceled) { step.files.push(result.filePath); renderSteps(); } });
+        if (step.value === 'append') field('cross', { type: 'number', min: 0, max: 30, step: .5, placeholder: '0' }, 'Fundido entre audios', 's de fundido entre ellos');
+        field('lufs', { type: 'number', min: -40, max: -5, placeholder: 'igual' }, 'Volumen igualado', 'LUFS cada uno');
         add('+ El audio de ese momento', () => { step.files.push(''); renderSteps(); });
       }
       else if (step.kind === 'tags') { step.tags ||= {}; for (const [key, title] of [['title', 'Título'], ['artist', 'Artista'], ['album', 'Álbum'], ['album_artist', 'Artista del álbum'], ['track', 'Número de pista'], ['genre', 'Género'], ['date', 'Año'], ['comment', 'Comentario']]) { const input = el('input', { type: 'text', maxLength: 200, placeholder: title, value: step.tags[key] || '' }); input.setAttribute('aria-label', title); input.oninput = () => { step.tags[key] = input.value; }; body.append(input); } }

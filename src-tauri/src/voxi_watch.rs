@@ -27,6 +27,7 @@ fn steps_of(op: &str, p: &Value) -> (Vec<Value>, Vec<&'static str>) {
             // Del final hacia el principio: así un recorte no mueve los segundos del siguiente.
             cuts.sort_by(|a, b| b[0].total_cmp(&a[0]));
             for [a, b] in cuts { steps.push(if a < 0.05 { step("trim_start", json!(round(b))) } else if b > duration - 0.05 { step("trim_end", json!(round(duration - a))) } else { step("cut", json!(format!("{}-{}", round(a), round(b)))) }); }
+            if p["silence"].is_object() { let mut s = step("silence", p["silence"]["where"].clone()); for (key, usual) in [("min", 0.5), ("keep", 0.25)] { if let Some(v) = p["silence"][key].as_f64().filter(|v| *v != usual) { s[key] = json!(v); } } steps.push(s); }
             let volume = p["volume"].as_f64().unwrap_or(0.0);
             if volume.abs() >= 0.01 { steps.push(step("volume", json!(volume))); }
             let fx = &p["fx"];
@@ -38,6 +39,9 @@ fn steps_of(op: &str, p: &Value) -> (Vec<Value>, Vec<&'static str>) {
             let bands: serde_json::Map<String, Value> = if fx["eq_enabled"] == true { fx["eq_bands"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), json!(v.as_f64().or_else(|| v.as_str().and_then(|t| t.parse().ok())).filter(|v: &f64| v.abs() >= 0.1)?)))).collect() } else { Default::default() };
             let eq = extra(json!({ "kind": "eq", "value": null, "bands": bands }), &[("metal", 0.0)]);
             if !bands.is_empty() || !eq["metal"].is_null() { steps.push(eq); }
+            if p["lufs"].is_number() || p["level"] == true { let mut s = step("normalize", p["lufs"].as_f64().map_or(json!(crate::audio::USUAL_LUFS), |v| json!(v))); if p["level"] == true { s["level"] = json!(true); } steps.push(s); }
+            let fade = |key: &str| p[key].as_f64().filter(|v| *v >= 0.01);
+            if fade("fade_in").is_some() || fade("fade_out").is_some() { let mut s = step("fade", Value::Null); if let Some(v) = fade("fade_in") { s["in"] = json!(v); } if let Some(v) = fade("fade_out") { s["out"] = json!(v); } steps.push(s); }
         }
         "audio:convert" => steps.push(step("convert", p["profile"].clone())),
         "stt:transcribe" => steps.push(step("transcribe", Value::Null)),
@@ -59,7 +63,7 @@ fn steps_of(op: &str, p: &Value) -> (Vec<Value>, Vec<&'static str>) {
             if points.is_empty() { return (steps, lost); }
             steps.push(step("split", json!(if same(crate::voxi_steps::split_points(&format!("{count} partes"), duration)) { format!("{count} partes") } else { points.iter().map(|p| round(*p).to_string()).collect::<Vec<_>>().join("; ") })));
         }
-        "audio:merge" => { let mut s = step("merge", json!(p["mode"].as_str().filter(|m| ["mix", "stereo"].contains(m)).unwrap_or("append"))); s["files"] = p["input_paths"].clone(); steps.push(s); }
+        "audio:merge" => { let mut s = step("merge", json!(p["mode"].as_str().filter(|m| ["mix", "stereo"].contains(m)).unwrap_or("append"))); s["files"] = p["input_paths"].clone(); for key in ["cross", "lufs"] { if p[key].as_f64().is_some_and(|v| v != 0.0) { s[key] = p[key].clone(); } } steps.push(s); }
         "audio:idtag" => {
             let tags: serde_json::Map<String, Value> = p["tags"].as_object().into_iter().flatten().filter(|(k, v)| crate::voxi_steps::tag_name(k) != k.as_str() && v.as_str().is_some_and(|t| !t.trim().is_empty())).map(|(k, v)| (k.clone(), v.clone())).collect();
             if !tags.is_empty() { let mut s = step("tags", Value::Null); s["tags"] = Value::Object(tags); steps.push(s); }

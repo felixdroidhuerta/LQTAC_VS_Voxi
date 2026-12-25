@@ -51,7 +51,7 @@
     listCloneProfiles: () => call('clone:listProfiles'),
     saveCloneProfile: payload => call('clone:saveProfile', payload),
     generateClone: payload => call('clone:generate', payload),
-    analyzeAudio: inputPath => call('audio:analyze', { input_path: inputPath }),
+    analyzeAudio: (inputPath, options = {}) => call('audio:analyze', { input_path: inputPath, ...options }),
     renderAudio: payload => call('audio:render', payload),
     mergeAudio: payload => call('audio:merge', payload),
     convertAudio: payload => call('audio:convert', payload),

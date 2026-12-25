@@ -31,7 +31,7 @@ fn names(list: &[String]) -> String { list.iter().map(|p| file_name(p)).collect:
 fn about_open(said: &str) -> bool { ["audio activo", "audio abierto", "del editor", "en el editor"].iter().any(|w| mentions(said, w)) }
 /// «Conviértelos», «estos audios», «los dos»: la petición vale para todos los adjuntos.
 pub fn about_all(said: &str) -> bool {
-    ["estos", "estas", "ambos", "ambas", "todos", "todas", "los dos", "las dos", "los tres", "las tres", "cada uno", "cada una", "los audios", "los archivos", "los adjuntos"].iter().any(|w| mentions(said, w))
+    ["estos", "estas", "ambos", "ambas", "todos", "todas", "los dos", "las dos", "los tres", "las tres", "los 3", "las 3", "los 4", "las 4", "los 5", "las 5", "cada uno", "cada una", "los audios", "los archivos", "los adjuntos"].iter().any(|w| mentions(said, w))
         || regex::Regex::new(r"\b(?:transcrib|conviert|pas|pon|quit|cort|recort|sub|baj|guard|us|prepar|aplic|haz|export)\w*l[oa]s\b").unwrap().is_match(said)
 }
 

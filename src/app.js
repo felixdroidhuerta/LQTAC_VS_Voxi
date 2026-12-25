@@ -156,6 +156,8 @@ function drawWaveform(canvas, compact = false) {
   const toX = seconds => Math.max(0, Math.min(width, (seconds / waveformDuration) * width));
   for (const [start, end] of cutSegments) { ctx.fillStyle = 'rgba(239, 68, 68, .27)'; ctx.fillRect(toX(start), 0, Math.max(2, toX(end) - toX(start)), height); }
   if (selectionStart !== null && selectionEnd !== null) { const left = toX(Math.min(selectionStart, selectionEnd)); const right = toX(Math.max(selectionStart, selectionEnd)); ctx.fillStyle = 'rgba(139, 92, 246, .27)'; ctx.fillRect(left, 0, Math.max(2, right - left), height); }
+  const { fade_in, fade_out } = levelConfig();
+  if (fade_in || fade_out) { ctx.strokeStyle = '#34d399'; ctx.lineWidth = 1.5; ctx.beginPath(); for (let x = 0; x <= width; x += 2) { const y = (height / 2) * (1 - .92 * fadeLevel(x / width * waveformDuration, { fade_in, fade_out })); if (x) ctx.lineTo(x, y); else ctx.moveTo(x, y); } ctx.stroke(); }
   for (const point of splitPoints) { const x = toX(point); ctx.strokeStyle = '#facc15'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke(); ctx.setLineDash([]); }
   // Con canales distintos se dibuja una onda por canal: izquierdo arriba y derecho abajo.
   const lanes = waveformChannels.length === 2 ? waveformChannels : [waveformPeaks]; const lane = height / lanes.length;
@@ -175,7 +177,7 @@ function resetEditor() { waveformPeaks = []; waveformChannels = []; waveformDura
 async function loadAudioInEditor(filePath, url, label = 'Audio cargado') {
   currentAudioPath = filePath; if (audioPlayer.dataset.blob) URL.revokeObjectURL(audioPlayer.dataset.blob); const playableUrl = await window.voiceStudio.playable(url); audioPlayer.dataset.blob = playableUrl.startsWith('blob:') ? playableUrl : ''; audioPlayer.src = playableUrl; audioPlayer.classList.add('ready'); $('#active-audio-bar').classList.add('ready'); $('#active-audio-name').textContent = `${label} · ${filePath}`; $('#reveal-output').disabled = false;
   const analysis = await window.voiceStudio.analyzeAudio(filePath);
-  waveformPeaks = analysis.peaks || []; waveformChannels = analysis.channels || []; waveformDuration = Number(analysis.duration) || 0; cursorSeconds = 0; selectionStart = null; selectionEnd = null; splitPoints = []; cutSegments = []; playUntil = null;
+  waveformPeaks = analysis.peaks || []; waveformChannels = analysis.channels || []; waveformDuration = Number(analysis.duration) || 0; cursorSeconds = 0; selectionStart = null; selectionEnd = null; splitPoints = []; cutSegments = []; silenceMarks = null; measuredLoudness = null; playUntil = null; if ($('[data-editor-panel="levels"]').classList.contains('active')) measureLoudness(); else showLoudness();
   $('#waveform-info').textContent = `${formatTime(waveformDuration)} · ${waveformPeaks.length} puntos${waveformChannels.length === 2 ? ' · 2 canales' : ''}`; $('#preview-wave-info').textContent = `${formatTime(waveformDuration)} · onda real`; $('#preview-wave-wrap').classList.add('ready'); $('#preview-empty').style.display = 'none'; generationState.textContent = label; redrawWaveforms();
   idtagFile = ''; idtagLoadedPath = null; if ($('[data-editor-panel="idtag"]').classList.contains('active')) loadIdTags();
 }
@@ -187,7 +189,63 @@ function currentFxConfig() { const eqBands = currentEqBands(); return { intensit
 function rememberLiveFxNode(node) { liveFxNodes.push(node); return node; }
 // Misma escala que al guardar: `bits` incluye el signo. `amount` es la mezcla del efecto.
 function crusherCurve(bits, amount) { const size = 4096; const curve = new Float32Array(size); const levels = 2 ** (Math.max(3, Math.min(16, Math.round(bits))) - 1); const mix = Math.max(0, Math.min(1, amount)); for (let index = 0; index < size; index++) { const sample = (index * 2) / (size - 1) - 1; const crushed = Math.round(sample * levels) / levels; curve[index] = sample * (1 - mix) + crushed * mix; } return curve; }
-function releaseLiveFxGraph() { if (mediaSourceNode) { try { mediaSourceNode.disconnect(); } catch (_) {} } liveFxNodes.forEach(node => { try { node.stop?.(); node.disconnect(); } catch (_) {} }); liveFxNodes = []; }
+// ---------- fundidos, volumen igualado y silencios ----------
+let measuredLoudness = null; // LUFS del audio abierto, cuando ya se ha medido.
+let silenceMarks = null; // Recortes puestos por «Marcar los silencios», con sus opciones.
+let endGain = null; // Volumen igualado y fundidos al escuchar en tiempo real.
+function levelConfig() { const target = $('#level-target').value; return { fade_in: Number($('#fade-in').value), fade_out: Number($('#fade-out').value), lufs: target ? Number(target) : null, level: $('#level-even').checked }; }
+/// Todo lo que hay puesto en el editor, para aplicarlo o exportarlo.
+function editPayload() {
+  // Si los silencios marcados siguen todos, se dice qué se buscó y no solo dónde estaban: así Voxi puede aprenderlo.
+  const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+  const whole = silenceMarks && silenceMarks.cuts.every(mark => cutSegments.some(cut => same(cut, mark)));
+  return { input_path: currentAudioPath, duration: waveformDuration, cuts: whole ? cutSegments.filter(cut => !silenceMarks.cuts.some(mark => same(cut, mark))) : cutSegments.slice(), silence: whole ? silenceMarks.options : null, volume: Number($('#edit-volume').value), effect: $('#effect-preset').value, fx: currentFxConfig(), ...levelConfig() };
+}
+/// Lo mismo que `fades` en src-tauri/src/audio.rs, contando los segundos sin los recortes.
+function fadeLevel(now, { fade_in, fade_out }) {
+  const removed = until => cutSegments.reduce((sum, [start, end]) => sum + Math.max(0, Math.min(end, until) - start), 0);
+  const length = waveformDuration - removed(waveformDuration), at = now - removed(now);
+  return Math.max(0, Math.min(1, fade_in ? at / Math.min(fade_in, length) : 1, fade_out ? (length - at) / Math.min(fade_out, length) : 1));
+}
+function followLevels() {
+  if (!endGain) return;
+  const config = levelConfig(); const target = config.lufs ?? (config.level ? -16 : null);
+  const gain = target !== null && measuredLoudness !== null ? 10 ** ((target - measuredLoudness) / 20) : 1;
+  endGain.gain.value = Math.min(100, gain) * fadeLevel(audioPlayer.currentTime || 0, config);
+}
+function showLoudness() {
+  const { lufs, level } = levelConfig(); const text = value => value.toLocaleString('es-ES', { maximumFractionDigits: 1 }).replace('-', '−'); const target = lufs ?? (level ? -16 : null);
+  $('#level-now').textContent = measuredLoudness === null ? 'Volumen sin medir.' : `Ahora está a ${text(measuredLoudness)} LUFS${target === null ? '.' : `: ${Math.abs(target - measuredLoudness) < .5 ? 'ya está bien' : `${target > measuredLoudness ? 'subirá' : 'bajará'} ${text(Math.abs(target - measuredLoudness))} dB`}.`}`;
+}
+async function measureLoudness() {
+  const path = currentAudioPath; if (!path || measuredLoudness !== null) { showLoudness(); return; }
+  $('#level-now').textContent = 'Midiendo el volumen…';
+  try { const { loudness } = await window.voiceStudio.analyzeAudio(path, { loudness: true, peaks: false }); if (path !== currentAudioPath) return; measuredLoudness = typeof loudness === 'number' ? loudness : null; showLoudness(); if (measuredLoudness === null) $('#level-now').textContent = 'Este audio es todo silencio.'; followLevels(); }
+  catch (error) { $('#level-now').textContent = `No se pudo medir: ${error.message}`; }
+}
+async function markSilences() {
+  if (!currentAudioPath) return setStatus('Genera o abre un audio antes de buscar silencios.');
+  const button = $('#silence-find'); button.disabled = true; setStatus('Buscando silencios…');
+  try {
+    const options = { where: $('#silence-where').value, min: Number($('#silence-min').value) || .5, keep: $('#silence-keep').value === '' ? .25 : Number($('#silence-keep').value) };
+    const path = currentAudioPath; const { silences } = await window.voiceStudio.analyzeAudio(path, { silence: options, peaks: false }); if (path !== currentAudioPath) return;
+    // Al buscar otra vez se quitan los que marcó la búsqueda anterior.
+    if (silenceMarks) cutSegments = cutSegments.filter(cut => !silenceMarks.cuts.includes(cut));
+    silenceMarks = silences.length ? { options, cuts: silences } : null;
+    cutSegments = [...cutSegments, ...silences].sort((a, b) => a[0] - b[0]); redrawWaveforms();
+    const seconds = silences.reduce((sum, [start, end]) => sum + end - start, 0).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+    setStatus(silences.length ? `${silences.length === 1 ? 'Un silencio marcado' : `${silences.length} silencios marcados`} en rojo (${seconds} s). Escúchalo y pulsa «Aplicar edición» para quitarlos.` : 'No he encontrado silencios con esos ajustes.');
+  } catch (error) { setStatus(error.message); } finally { button.disabled = false; }
+}
+function wireLevels() {
+  for (const id of ['fade-in', 'fade-out']) $(`#${id}`).addEventListener('input', event => { const seconds = Number(event.target.value); $(`#${id}-value`).textContent = seconds ? `${seconds.toLocaleString('es-ES')} s` : 'Sin fundido'; followLevels(); redrawWaveforms(); });
+  for (const id of ['level-target', 'level-even']) $(`#${id}`).addEventListener('change', () => { measureLoudness(); followLevels(); });
+  $('#silence-find').addEventListener('click', markSilences);
+  $('[data-editor-tab="levels"]').addEventListener('click', measureLoudness);
+  $('#fusion-mode').addEventListener('change', event => { $('#fusion-cross-row').hidden = event.target.value !== 'concat'; });
+}
+function resetLevels() { for (const id of ['fade-in', 'fade-out']) { $(`#${id}`).value = 0; $(`#${id}-value`).textContent = 'Sin fundido'; } $('#level-target').value = ''; $('#level-even').checked = false; }
+function releaseLiveFxGraph() { endGain = null; if (mediaSourceNode) { try { mediaSourceNode.disconnect(); } catch (_) {} } liveFxNodes.forEach(node => { try { node.stop?.(); node.disconnect(); } catch (_) {} }); liveFxNodes = []; }
 function rebuildLiveFx() {
   if (!mediaSourceNode || !audioContext) return;
   releaseLiveFxGraph();
@@ -220,6 +278,7 @@ function rebuildLiveFx() {
   if (Math.abs(Number(config.metal)) >= .1) filter('peaking', 4200, 1, Number(config.metal));
   if (preset === 'warm') { filter('peaking', 200, .8, 6 * intensity); filter('peaking', 5000, .7, -7 * intensity); const level = audioContext.createGain(); level.gain.value = .8; append(level); }
   if (config.eq_enabled) EQ_BANDS.forEach(band => filter('peaking', band.frequency, 1, Number(config.eq_bands[band.key]) || 0));
+  endGain = audioContext.createGain(); append(endGain); followLevels();
   tail.connect(audioContext.destination);
 }
 async function activateLiveFx() { if (!audioContext) { const AudioContextClass = window.AudioContext || window.webkitAudioContext; if (!AudioContextClass) throw new Error('Web Audio no está disponible en este runtime'); audioContext = new AudioContextClass(); mediaSourceNode = audioContext.createMediaElementSource(audioPlayer); } if (audioContext.state === 'suspended') await audioContext.resume(); rebuildLiveFx(); }
@@ -276,7 +335,7 @@ function followPlayback() {
   else if (cut && cut[1] >= (playUntil ?? waveformDuration) - .03) { audioPlayer.pause(); cursorSeconds = playUntil ?? waveformDuration; audioPlayer.currentTime = cursorSeconds; playUntil = null; }
   else if (cut) { cursorSeconds = cut[1]; audioPlayer.currentTime = cut[1]; }
   else cursorSeconds = now;
-  redrawWaveforms();
+  followLevels(); redrawWaveforms();
 }
 function playbackLoop() { cancelAnimationFrame(playFrame); followPlayback(); if (!audioPlayer.paused) playFrame = requestAnimationFrame(playbackLoop); }
 function updateTransport() { const playing = !audioPlayer.paused; $('#play-toggle').textContent = playing ? '❚❚ Pausa' : '▶ Reproducir'; }
@@ -490,14 +549,15 @@ audioPlayer.addEventListener('ended', () => { playUntil = null; });
 audioPlayer.addEventListener('play', () => { activateLiveFx().catch(error => setStatus(`Audio en tiempo real no disponible: ${error.message}`)); });
 audioPlayer.addEventListener('timeupdate', followPlayback);
 audioPlayer.addEventListener('seeked', () => { if (audioPlayer.paused) { cursorSeconds = audioPlayer.currentTime || 0; redrawWaveforms(); } });
+wireLevels();
 $('#apply-edit').addEventListener('click', async () => {
   if (!currentAudioPath) return setStatus('Genera o abre un audio antes de editarlo.');
-  const button = $('#apply-edit'); button.disabled = true; setStatus('Aplicando volumen, recortes y efectos configurados con FFmpeg…');
+  const button = $('#apply-edit'); button.disabled = true; setStatus('Aplicando la edición con FFmpeg…');
   try {
-    const cuts = cutSegments.slice(); const volume = Number($('#edit-volume').value); const effect = $('#effect-preset').value; const config = currentFxConfig();
-    const result = await window.voiceStudio.renderAudio({ input_path: currentAudioPath, duration: waveformDuration, cuts, volume, effect, fx: config, name: 'audio_edit' });
+    const cuts = cutSegments.slice(); const { input_path, duration, cuts: own, silence, volume, effect, fx: config, ...levels } = editPayload();
+    const result = await window.voiceStudio.renderAudio({ input_path, duration, cuts: own, silence, volume, effect, fx: config, ...levels, name: 'audio_edit' });
     await loadAudioInEditor(result.path, result.url, `${Math.round(result.bytes / 1024)} KB editado`);
-    registerEditedTake(result, cuts, { effect, volume, config });
+    registerEditedTake(result, cuts, { effect, volume, config, ...levels });
     resetFxControls(); // El audio nuevo ya los lleva: si siguieran puestos se oirían dos veces.
     setStatus(cuts.length ? `Edición aplicada: ${cuts.length} recorte(s) eliminado(s) del audio. La toma anterior sigue en la lista.` : 'Edición aplicada y registrada como nueva toma.');
   } catch (error) { setStatus(error.message); } finally { button.disabled = false; }
@@ -537,7 +597,7 @@ function applyPreset() {
   $('#fx-summary').textContent = preset === 'none' ? 'Sin efectos.' : preset === 'custom' ? 'Cadena manual: combina módulos y ajusta cada control.' : `Preset seleccionado: ${select.options[select.selectedIndex].text}. Ajusta la fuerza con Intensidad.`;
   rebuildLiveFx();
 }
-function resetFxControls() { $('#effect-preset').value = 'none'; applyPreset(); setFxControl('edit-volume', 0); setFxControl('fx-intensity', 100); }
+function resetFxControls() { resetLevels(); $('#effect-preset').value = 'none'; applyPreset(); setFxControl('edit-volume', 0); setFxControl('fx-intensity', 100); }
 $('#effect-preset').addEventListener('change', applyPreset);
 Object.values(FX_MODULES).forEach(id => $(`#${id}`).addEventListener('change', () => { if ($('#effect-preset').value !== 'warm') $('#effect-preset').value = 'custom'; }));
 $$('#fx-radio-enabled, #fx-echo-enabled, #fx-robot-enabled, #fx-crusher-enabled, #fx-eq-enabled').forEach(input => input.addEventListener('change', rebuildLiveFx));
@@ -545,7 +605,7 @@ $('#live-fx-enabled').addEventListener('change', rebuildLiveFx);
 
 function renderFilesList(node, files) { node.textContent = files.length ? files.map((file, index) => `${index + 1}. ${file.split(/[\\/]/).pop()}`).join('\n') : 'No hay archivos seleccionados.'; }
 $('#fusion-add').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFiles({ title: 'Seleccionar audios para fusionar' }); if (!result.canceled) { fusionFiles = result.filePaths; renderFilesList($('#fusion-files'), fusionFiles); } });
-$('#fusion-run').addEventListener('click', async () => { const files = fusionFiles.length ? fusionFiles : (currentAudioPath ? [currentAudioPath] : []); if (files.length < 2) return setStatus('Selecciona al menos dos audios para fusionar.'); try { const result = await window.voiceStudio.mergeAudio({ input_paths: files, mode: $('#fusion-mode').value, name: $('#fusion-name').value }); await loadAudioInEditor(result.path, result.url, 'Audio fusionado'); addAudioTake(result, { name: 'Fusión de audios' }); setStatus('Fusión creada como nueva toma.'); } catch (error) { setStatus(error.message); } });
+$('#fusion-run').addEventListener('click', async () => { const files = fusionFiles.length ? fusionFiles : (currentAudioPath ? [currentAudioPath] : []); if (files.length < 2) return setStatus('Selecciona al menos dos audios para fusionar.'); try { const result = await window.voiceStudio.mergeAudio({ input_paths: files, mode: $('#fusion-mode').value, cross: $('#fusion-mode').value === 'concat' ? Number($('#fusion-cross').value) || 0 : 0, lufs: Number($('#fusion-lufs').value) || null, name: $('#fusion-name').value }); await loadAudioInEditor(result.path, result.url, 'Audio fusionado'); addAudioTake(result, { name: 'Fusión de audios' }); setStatus('Fusión creada como nueva toma.'); } catch (error) { setStatus(error.message); } });
 $('#conversion-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Seleccionar audio para convertir' }); if (!result.canceled) { conversionFile = result.filePath; $('#conversion-file').textContent = conversionFile; } });
 $('#conversion-run').addEventListener('click', async () => { const input = conversionFile || currentAudioPath; if (!input) return setStatus('Selecciona o genera un audio para convertirlo.'); try { const result = await window.voiceStudio.convertAudio({ input_path: input, profile: $('#conversion-format').value, name: $('#conversion-name').value }); if (result.canceled) return setStatus('Conversión cancelada.'); await loadAudioInEditor(result.path, result.url, 'Audio convertido'); addAudioTake(result, { name: 'Conversión de audio' }); setStatus('Conversión creada como nueva toma.'); } catch (error) { setStatus(error.message); } });
 $('#idtag-select').addEventListener('click', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Seleccionar audio para IDTAG' }); if (!result.canceled) { idtagFile = result.filePath; await loadIdTags(); } });
@@ -605,7 +665,7 @@ $('#export-audio-top').addEventListener('click', async () => {
     const profile = await selectExportProfile();
     if (!profile) return setStatus('Exportación cancelada.');
     setStatus('Elige nombre, formato y destino para renderizar el audio.');
-    const result = await window.voiceStudio.exportAudio({input_path:currentAudioPath, profile, duration:waveformDuration, cuts:cutSegments, volume:Number($('#edit-volume').value), effect:$('#effect-preset').value, fx:currentFxConfig()});
+    const result = await window.voiceStudio.exportAudio({ ...editPayload(), profile });
     setStatus(result.canceled ? 'Exportación cancelada.' : 'Audio renderizado y guardado: ' + result.path);
   } catch(error) { setStatus('Error al exportar audio: ' + error.message); }
   finally { button.disabled = false; }

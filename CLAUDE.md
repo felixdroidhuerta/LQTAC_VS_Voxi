@@ -33,7 +33,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 
 - 22/12/2026: el usuario probó la 2.0 en Windows (49 de 58 pruebas) y sus fallos se corrigieron en el PR 3: reproducción, recortes, divisiones, efectos, IDTAG en el mismo archivo, carátula al exportar, fusión en dos canales, guardado de proyectos, zoom, frases enteras al transcribir y manual nuevo. Falta que lo repita con el instalador nuevo.
 - «VS Voxi» se lee «Uve Ese Voxi» con voces en español (`tts::speakable`): solo cambia el texto que recibe el motor.
-- Los efectos están dos veces, en `audio.rs` (al guardar) y en `rebuildLiveFx` de `src/app.js` (al escuchar): cámbialos a la vez.
+- Los efectos están dos veces, en `audio.rs` (al guardar) y en `rebuildLiveFx` de `src/app.js` (al escuchar): cámbialos a la vez. Los fundidos y el volumen igualado, igual: `fades` y `to_loudness` en `audio.rs`; `fadeLevel` y `followLevels` en `app.js`.
 
 - En la interfaz no se puede usar `window.confirm`: en Tauri devuelve una promesa y siempre parece aceptado. Usa `openProjectModal`.
 
@@ -45,7 +45,7 @@ VS Voxi 2.0.0 es la versión en Tauri 2 y Rust de LQTAC Voice Studio Electron, c
 
 ## Comprobar
 ```bash
-cd src-tauri && cargo test            # 57 + 1 + 3 + 1 + 1 + 1 pruebas (necesita ffmpeg)
+cd src-tauri && cargo test            # 58 + 1 + 3 + 1 + 1 + 1 + 1 pruebas (necesita ffmpeg)
 test/ui-smoke.sh /tmp/shots           # interfaz real (Linux, xvfb)
 cd installer/src-tauri && cargo test  # necesita payload/ (ver build/build-installer.ps1)
 installer/test/smoke.sh /tmp/inst     # recorrido del instalador (Linux)

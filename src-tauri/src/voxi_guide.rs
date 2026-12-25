@@ -135,7 +135,7 @@ pub fn missed(said: &str, translated: &str, reply: &str, files: &Files) -> bool 
     !said.contains('?') && !["no puedo", "lo siento"].iter().any(|r| reply.starts_with(r)) && !help.contains("Lo que no hace") && (sounds_like_order(said) || files.attached.len() > 1)
 }
 /// El modelo dice cuánto dura el audio sin haberlo mirado.
-pub fn guesses_length(reply: &str) -> bool { let r = plain(reply); regex::Regex::new(r"\b(?:dura|duracion)\b.*\b\d+ (?:segundo|minuto)|\b\d+ (?:segundo|minuto)s? de duracion").unwrap().is_match(&r) }
+pub fn guesses_length(reply: &str) -> bool { let r = plain(reply); regex::Regex::new(r"\b(?:dura|duracion)\b.*\b(?:\d+|x|n) (?:segundo|minuto)|\b\d+ (?:segundo|minuto)s? de duracion").unwrap().is_match(&r) }
 /// «voz.wav» dura 2 segundos.
 pub async fn real_length(engine: &Engine, said: &str, files: &Files) -> Option<String> {
     let path = files.active(&plain(said)).filter(|p| Path::new(p).is_file())?;
@@ -143,7 +143,7 @@ pub async fn real_length(engine: &Engine, said: &str, files: &Files) -> Option<S
     (seconds > 0.0).then(|| format!("«{}» dura {}.", voxi_files::file_name(path), length(seconds)))
 }
 
-const ABILITIES: &str = "generar una voz, quitar un trozo, poner un efecto, ecualizar, cambiar el volumen, escribir las etiquetas, dividir, unir, convertir a otro formato o transcribir";
+const ABILITIES: &str = "generar una voz, quitar un trozo, poner un efecto, ecualizar, cambiar o igualar el volumen, poner fundidos, quitar silencios, escribir las etiquetas, dividir, unir, convertir a otro formato o transcribir";
 /// La pregunta para aclarar `said`. Desde la segunda vez, con todo lo que se le puede pedir.
 pub fn question(said: &str, again: bool) -> String {
     if again { return format!("Sigo sin entenderlo. ¿Qué quieres que haga? Puedo {ABILITIES}. También puedes enseñármelo haciéndolo tú, o decirme «déjalo»."); }
@@ -157,6 +157,7 @@ pub fn missing(translated: &str) -> Option<&'static str> {
     if voxi_args::effect_in(&said).is_none() && only(&["pon", "efecto"]) && mentions(&said, "efecto") { return Some("¿Qué efecto: radio, eco, robot, bitcrusher o cálida?"); }
     if only(&["volumen", "cambia", "pon"]) && mentions(&said, "volumen") { return Some("¿Lo subo o lo bajo? Dime también cuánto, por ejemplo «sube un 20 por ciento»."); }
     if only(&["quita", "trozo", "tramo"]) { return Some("¿Qué trozo quito? Por ejemplo «los 3 primeros segundos» o «del segundo 5 al 8»."); }
+    if only(&["fundido", "pon"]) { return Some("¿El fundido, de entrada o de salida? Por ejemplo «fundido de salida de 3 segundos»."); }
     if only(&["divide"]) { return Some("¿Por dónde lo divido? Por ejemplo «por la mitad» o «en el segundo 15»."); }
     if only(&["convierte", "formato"]) { return Some("¿A qué formato: mp3, wav, wav de 16 kHz, ulaw, alaw o sln?"); }
     None
@@ -305,7 +306,7 @@ async fn in_steps(engine: &Engine, request: &str, files: &Files) -> Option<(Dire
             return Some((Direct::Say("Para unir necesito al menos dos audios. Adjúntalos con 📎 en el orden en que deben sonar y vuelve a pedírmelo.".into()), true));
         }
         if crate::voxi_processes::needs_audio(&json!({ "steps": read.steps })) {
-            let active = files.active(&said).filter(|p| Path::new(p).is_file());
+            let active = read.input.as_deref().or(files.active(&said)).filter(|p| Path::new(p).is_file());
             if active.is_none() && !(files.attached.len() > 1 && voxi_files::about_all(&said)) { return Some((Direct::Say(files.missing()), true)); }
             input = json!(active);
         }
@@ -454,6 +455,19 @@ async fn simple(engine: &Engine, request: &str, files: &Files) -> Option<Direct>
         if files.active(&said).is_none_or(|p| !Path::new(p).is_file()) { return Some(Direct::Say(files.missing())); }
         return real_length(engine, &said, files).await.map(Direct::Say);
     }
+    if asks && mentions(&said, "que volumen tiene") && understood(&said, &["que", "volumen", "tiene", "esta", "adjunto"]) || asks && mentions(&said, "cuantos silencios hay") && understood(&said, &["cuantos", "silencios", "hay", "tiene", "adjunto", "largos"]) {
+        let Some(path) = files.active(&said).filter(|p| Path::new(p).is_file()) else { return Some(Direct::Say(files.missing())) };
+        let seen = crate::audio::analyze(&engine.layout, &json!({ "input_path": path, "peaks": false, "loudness": mentions(&said, "volumen"), "silence": { "min": if mentions(&said, "largos") { 1.0 } else { 0.5 } } })).await.ok()?;
+        let name = voxi_files::file_name(path);
+        if mentions(&said, "volumen") {
+            return Some(Direct::Say(match seen["loudness"].as_f64() {
+                Some(v) => format!("«{name}» está a {} LUFS. Lo habitual es −16 para voces y podcasts, −14 en redes y −23 en radio y televisión. Si quieres, dime «iguala el volumen».", voxi_steps::short(v).replace('.', ",").replace('-', "−")),
+                None => format!("«{name}» es todo silencio."),
+            }));
+        }
+        let cuts: Vec<f64> = seen["silences"].as_array().into_iter().flatten().filter_map(|c| Some(c[1].as_f64()? - c[0].as_f64()?)).collect();
+        return Some(Direct::Say(match cuts.len() { 0 => format!("«{name}» no tiene silencios largos entre frases, ni al principio o al final."), n => format!("«{name}» tiene {}. Si los quito, durará {} menos.", if n == 1 { "un silencio de sobra".into() } else { format!("{n} silencios de sobra") }, length(cuts.iter().sum())) }));
+    }
     if mentions(&said, "proyectos guardados") && understood(&said, &["proyectos", "guardados", "tengo", "hay", "dime", "ensename"]) {
         let mut names: Vec<String> = std::fs::read_dir(&engine.layout.projects).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tacvs"))).filter_map(|p| p.file_stem().map(|n| format!("«{}»", n.to_string_lossy()))).collect();
         names.sort();
@@ -462,6 +476,7 @@ async fn simple(engine: &Engine, request: &str, files: &Files) -> Option<Direct>
     if mentions(&said, "proyecto") && said.starts_with("quita ") { return Some(Direct::Say("No puedo borrar proyectos: hazlo tú en la pantalla Proyectos.".into())); }
     if asks { return None; }
 
+    if has(&said, &["quita"]) && mentions(&said, "ruido") { return Some(Direct::Say("Todavía no puedo quitar el ruido de fondo. Lo que sí puedo es bajar los agudos o los graves, donde suele notarse más, y quitar los silencios.".into())); }
     if has(&said, &["quita"]) && ["disco", "ordenador", "carpeta", "papelera", "equipo"].iter().any(|w| mentions(&said, w)) { return Some(Direct::Say("No puedo borrar archivos de tu equipo: hazlo tú desde su carpeta. Lo que sí puedo es quitar un trozo del audio en una copia.".into())); }
 
     // Una sola acción: si se piden dos («quita… y convierte…»), las ordena el modelo.

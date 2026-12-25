@@ -4,7 +4,7 @@
 
 VS Voxi es Voice Studio con **Voxi**, un asistente con IA local que habla contigo por escrito y usa las herramientas del programa por ti. La versión 2 está hecha con **Tauri y Rust**: un solo ejecutable nativo con la interfaz dentro, **sin Electron, sin Node y sin Python** en la base.
 
-Conserva todas las herramientas: generación con Edge, Azure, Qwen, MeloTTS y Matxa; clonador; STT; editor con FX, EQ, recortes y división; fusión; conversión con todos los perfiles, incluidos los de Asterisk; IDTAG con carátula; proyectos `.tacvs` y servidor MCP para Claude y Codex.
+Conserva todas las herramientas: generación con Edge, Azure, Qwen, MeloTTS y Matxa; clonador; STT; editor con FX, EQ, recortes, división, fundidos, volumen igualado y silencios; fusión; conversión con todos los perfiles, incluidos los de Asterisk; IDTAG con carátula; proyectos `.tacvs` y servidor MCP para Claude y Codex.
 
 ## Qué cambia frente a la 1.0 (Electron)
 

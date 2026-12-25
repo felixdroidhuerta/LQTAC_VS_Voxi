@@ -22,6 +22,18 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 - quédate solo con, quédate con, déjame solo, deja solo, conserva solo, solo quiero, solo necesito, solo me interesa, me interesa solo, me quedo con, guarda solo, guarda únicamente, guarda solamente, conserva, quiero únicamente, solamente quiero → quita todo salvo
 - los segundos iniciales de, del comienzo, del inicio, al comienzo, al inicio, al principio, del arranque → del principio
 - por delante, de delante → del principio
+- entre poco a poco, entre suave, entre suavemente, entre bajito, empiece poco a poco, empiece suave, empiece suavemente, empiece bajito, empiece flojito, aparezca poco a poco, fade de entrada, fade inicial, aparición progresiva, fade in, fundido inicial, fundido al empezar, que empiece suave y vaya subiendo, que empiece bajito y vaya subiendo, que empiece flojito y vaya subiendo, que empiece poco a poco, que empiece suave, que entre poco a poco, que entre suave, que aparezca poco a poco, que vaya apareciendo, que vaya entrando → pon fundido de entrada
+- salga poco a poco, salga suave, salga suavemente, termine poco a poco, termine suave, termine suavemente, acabe poco a poco, acabe suave, acabe suavemente, fade de salida, fade final, desaparición progresiva, fade out, fundido al terminar, fundido de cierre, que se apague poco a poco, que se vaya apagando, que se apague, que se desvanezca, se desvanezca, se vaya apagando, se apague, se vaya perdiendo, que vaya bajando poco a poco, que vaya bajando, que termine suave, que termine poco a poco, que acabe suave, que acabe poco a poco, que se pierda, desvanécelo → pon fundido de salida
+- fades → fundidos
+- fade → fundido
+- crossfade, fundido cruzado, fundido encadenado, encadenándolos, encadenados, encadenado, transición suave → fundido entre ellos
+- normalízalo, normalízame, normaliza el sonido, normaliza el audio, normaliza → normaliza
+- suenen igual de fuerte, suenen igual de alto, suenen igual, suenen todos igual, suenen al mismo volumen, se oigan igual, se oigan igual de fuerte, prepara el volumen, adapta el volumen, que no se note el cambio de volumen, que no se noten los cambios de volumen, que no se note la diferencia de volumen, que no haya diferencia de volumen, que no haya diferencias de volumen, iguálalos de volumen, iguala el sonido, que suenen igual de fuerte, que suenen igual de alto, que suenen al mismo volumen, que suenen todos igual, ponlos al mismo volumen, déjalos al mismo volumen, que tengan el mismo volumen, con el mismo volumen → iguala el volumen
+- que unas partes suenan más que otras, porque unas partes suenan más que otras, que unas partes se oyen más que otras, que hay partes que casi no se oyen, equilibra el volumen, compensa el volumen, que no haya cambios de volumen, sin altibajos → nivela
+- espacios muertos, silencios muertos, huecos en blanco, espacios en blanco, espacios vacíos, tiempos muertos, partes sin voz, partes vacías, ratos en silencio, trozos en silencio, pausas, huecos → silencios
+- hueco en blanco, espacio en blanco, tiempo muerto, pausa, hueco → silencio
+- limpia los silencios, limpia las pausas, limpia los huecos, límpiale los silencios, que no haya silencios, que no tenga silencios, límpialo de silencios → quita los silencios
+- acorta los silencios, acorta las pausas, acorta los huecos, reduce las pausas, reduce los silencios, que las pausas sean más cortas → baja los silencios
 - por detrás, de detrás → del final
 - limítalo a, acórtalo a, redúcelo a, recórtalo a, que no pase de, que no dure más de → que dure
 - al final, del cierre, de la cola, del fin → del final
@@ -54,5 +66,7 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 - pásame a texto, pásalo a texto, pasa a texto, a texto, por escrito, escribe lo que dicen, escribe lo que dice, escribe lo que se oye, escribe lo que se dice, saca la transcripción, saca el texto, sácame el texto, transcríbeme, transcríbelo, transcripción, qué dicen, qué dice → transcribe
 
 ## Consultas
-- cuánto dura, cuánto tiempo dura, de cuánto es, qué duración tiene, cuántos minutos tiene, cuántos minutos dura, cuántos segundos tiene, cuántos segundos dura, cómo de largo es, dime la duración → cuánto dura
+- qué volumen tiene, a qué volumen está, a qué volumen suena, cuántos lufs tiene, a cuántos lufs está, cuántos lufs hay, qué nivel tiene, cómo está de volumen → qué volumen tiene
+- cuántos silencios hay, cuántos silencios tiene, cuántas pausas hay, cuántas pausas tiene, hay silencios, tiene silencios, tiene pausas → cuántos silencios hay
+- cuánto dura, me dices la duración, me dices cuánto dura, sabes cuánto dura, cuál es la duración, la duración de este audio, cuánto tiempo dura, de cuánto es, qué duración tiene, cuántos minutos tiene, cuántos minutos dura, cuántos segundos tiene, cuántos segundos dura, cómo de largo es, dime la duración → cuánto dura
 - mis proyectos, proyectos tengo guardados, proyectos hay guardados, proyectos tengo, proyectos hay, lista de proyectos, proyectos guardados → proyectos guardados

@@ -29,7 +29,7 @@ const PER_FILE: [&str; 6] = ["voice_write_tags", "voice_convert_audio", "voice_t
 /// Proceso guardado por la persona. Lo lanza el programa; el modelo no ve esta herramienta.
 const PROCESS: &str = "voxi_process";
 const HIDDEN: [&str; 3] = ["voice_project_delete", "voice_save_clone_profile", "voice_project_save"];
-const TRIMMED: [&str; 16] = ["cover_path", "cinema_project", "scene_id", "track_name", "position_seconds", "target_duration", "output_directory", "model", "temperature", "length_scale", "speed", "accent", "executable", "duration", "fx", "in_place"];
+const TRIMMED: [&str; 24] = ["cover_path", "cinema_project", "scene_id", "track_name", "position_seconds", "target_duration", "output_directory", "model", "temperature", "length_scale", "speed", "accent", "executable", "duration", "fx", "in_place", "loudness", "silence", "lufs", "level", "like", "fade_in", "fade_out", "cross"];
 
 pub const SYSTEM_PROMPT: &str = "Eres Voxi, el asistente de VS Voxi (Voice Studio by LQTAC): un pajarito robot con cascos, amable y breve.
 Hablas en español salvo que te escriban en otro idioma. Respondes en una a tres frases cortas, sin listas largas.

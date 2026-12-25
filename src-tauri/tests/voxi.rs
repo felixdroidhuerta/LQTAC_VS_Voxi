@@ -17,7 +17,8 @@ async fn voxi_con_permisos_y_mcp_externo() {
         // 1. lectura automática
         call("voice_analyze_audio", json!({ "path": tone_s }), "a1"), say("Dura 2 segundos."),
         // 2. escritura: permiso y aprobación
-        call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "wav_16k", "name": "voxi16" }), "a2"), say("Convertido."),
+        call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "wav_16k", "name": "voxi16" }), "a2"),
+        call("voice_convert_audio", json!({ "input_path": tone_s, "profile": "wav_16k", "name": "voxi16" }), "a2b"), say("Convertido."),
         // 3. rechazo
         call("voice_merge_audio", json!({ "input_paths": [tone_s, tone_s] }), "a3"),
         // 4. llamada escrita en el texto + herramienta inventada
@@ -58,7 +59,12 @@ async fn voxi_con_permisos_y_mcp_externo() {
     assert!(r["reply"].is_null());
     assert_eq!(r["pending"]["summary"], "Convertir voz.wav a wav_16k");
     assert!(requests.lock().unwrap().last().unwrap()["messages"][0]["content"].as_str().unwrap().contains("PERFILES de voz clonada: «Félix», «Marta»."));
-    assert!(voxi.send(&engine, &json!({ "text": "otra" }), emit.clone()).await.unwrap_err().contains("Antes responde"));
+    // Pedir otra cosa sin contestar a la tarjeta la retira: no bloquea la conversación.
+    let other = voxi.send(&engine, &json!({ "text": "conviértelo a mp3", "context": { "audioPath": tone_s } }), emit.clone()).await.unwrap();
+    assert_eq!(other["pending"]["summary"], "Convertir voz.wav a mp3");
+    assert!(voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": true }), emit.clone()).await.unwrap_err().contains("ya no está disponible"));
+    voxi.confirm(&engine, &json!({ "id": other["pending"]["id"], "approve": false }), emit.clone()).await.unwrap();
+    let r = voxi.send(&engine, &json!({ "text": "conviértelo" }), emit.clone()).await.unwrap();
     let r = voxi.confirm(&engine, &json!({ "id": r["pending"]["id"], "approve": true }), emit.clone()).await.unwrap();
     assert_eq!(r["reply"], "Convertido.");
     let audio_event = events.lock().unwrap().iter().find(|e| e["type"] == "tool-end" && e["name"] == "voice_convert_audio").cloned().unwrap();

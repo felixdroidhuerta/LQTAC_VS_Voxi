@@ -97,6 +97,17 @@
     document.querySelector('#voxi-memory').click(); await wait(600); await step('07-voxi-aprendido'); const items = () => document.querySelectorAll('.voxi-memory-dialog .voxi-memory-item').length; const learned = items();
     document.querySelector('.voxi-memory-dialog .voxi-memory-item .icon-button').click(); await wait(400); const one = items(); const clear = document.querySelector('.voxi-memory-dialog [data-clear]'); clear.click(); clear.click(); await wait(400); const word = items(); document.querySelector('.voxi-memory-dialog .voxi-memory-item .icon-button').click(); await wait(400); const memoryOk = learned === 3 && one === 2 && word === 1 && items() === 0; document.querySelector('.voxi-memory-dialog [data-close]').click();
     if (!memoryOk) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA lo aprendido: ${learned}/${one}/${items()}` });
+    // Una imagen adjunta es la carátula; varias locuciones van en una sola tarjeta. Aquí solo se mira el permiso.
+    const card = async text => { await ask(text); await until(() => !!document.querySelector('.voxi-card')); const said = document.querySelector('.voxi-card p')?.textContent || ''; await step(`12-${text.slice(0, 5)}`); document.querySelector('.voxi-card .secondary-button').click(); await wait(500); return said; };
+    await drop([folder + 'marta_muestra.wav', folder + 'caratula.jpg']); await until(() => document.querySelectorAll('.voxi-file').length === 2); check('adjunta una imagen', [...document.querySelectorAll('.voxi-file small')].some(n => n.textContent === 'imagen'));
+    const coverText = await card('ponle esta carátula'); check(`carátula (${coverText})`, coverText.includes('Convertir a MP3') && coverText.includes('caratula.jpg'));
+    document.querySelectorAll('.voxi-file button').forEach(() => document.querySelector('.voxi-file button').click());
+    const batchText = await card('genera «Uno» y «Dos» con Elvira'); check(`varias locuciones (${batchText})`, batchText.startsWith('Generar 2 locuciones con Elvira'));
+    // Proyectos desde el chat: guardar con nombre, empezar otro y volver a abrirlo.
+    const row = text => until(() => [...document.querySelectorAll('#voxi-log .tool')].some(n => n.textContent.includes(text)), 6000);
+    const kept = currentProject.takes.length; await ask('guarda el proyecto como Desde Voxi'); await row('Proyecto «Desde Voxi» guardado'); check('guarda el proyecto desde el chat', /Desde.Voxi\.tacvs$/.test(currentProjectFilePath || '') && $1('#project-name-input').value === 'Desde Voxi');
+    await ask('empieza un proyecto nuevo'); await row('Proyecto nuevo.'); const empty = currentProject.takes.length;
+    await ask('abre el proyecto Desde Voxi'); await row('Proyecto «Desde Voxi» abierto'); await wait(500); check(`abre el proyecto desde el chat (${kept} · ${empty} · ${currentProject.takes.length})`, kept > 0 && empty === 0 && currentProject.takes.length === kept); await step('12b-voxi-proyectos');
     const ok = processOk && filesOk && memoryOk && playerOk && checks.every(([, value]) => value) && document.querySelectorAll('.voxi-audio').length === 3 && document.querySelector('.voxi-audio span').textContent.includes('voz_de_prueba_convertido');
     if (!ok) await window.__TAURI__.core.invoke('api', { op: 'test:log', payload: `FALLA el final: ${[processOk, filesOk, memoryOk, playerOk]} ${checks.filter(([, value]) => !value).map(([name]) => name)} · ${[...document.querySelectorAll('.voxi-audio span')].map(span => span.textContent)}` });
     await step(ok ? 'OK' : 'FALLO');

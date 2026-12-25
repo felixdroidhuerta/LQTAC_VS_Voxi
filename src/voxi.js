@@ -23,7 +23,7 @@
 
   const panel = document.createElement('section');
   panel.id = 'voxi-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Asistente Voxi');
-  panel.innerHTML = `<header><div class="voxi-avatar" role="img" aria-label="Voxi"><div class="voxi-sprite"></div></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-processes" title="Procesos" aria-label="Procesos">📋</button><button type="button" class="voxi-icon" id="voxi-memory" title="Lo que he aprendido de ti" aria-label="Lo que he aprendido de ti">🧠</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><div id="voxi-files" aria-label="Audios adjuntos" hidden></div><form id="voxi-form"><button type="button" class="voxi-icon" id="voxi-attach" title="Adjuntar audios" aria-label="Adjuntar audios">📎</button><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form><div class="voxi-drop" aria-hidden="true">Suelta aquí tus audios</div>`;
+  panel.innerHTML = `<header><div class="voxi-avatar" role="img" aria-label="Voxi"><div class="voxi-sprite"></div></div><div><h2>Vo<span>x</span>i</h2><p id="voxi-state">Asistente de VS Voxi</p></div><div class="voxi-head-actions"><button type="button" class="voxi-icon" id="voxi-speak" title="Leer las respuestas en voz alta" aria-label="Leer las respuestas en voz alta">🔈</button><button type="button" class="voxi-icon" id="voxi-processes" title="Procesos" aria-label="Procesos">📋</button><button type="button" class="voxi-icon" id="voxi-memory" title="Lo que he aprendido de ti" aria-label="Lo que he aprendido de ti">🧠</button><button type="button" class="voxi-icon" id="voxi-new" title="Nueva conversación" aria-label="Nueva conversación">↺</button><button type="button" class="voxi-icon" id="voxi-close" title="Cerrar" aria-label="Cerrar">✕</button></div></header><div id="voxi-log" aria-live="polite"></div><div id="voxi-files" aria-label="Audios adjuntos" hidden></div><form id="voxi-form"><button type="button" class="voxi-icon" id="voxi-attach" title="Adjuntar audios o una carátula" aria-label="Adjuntar audios o una carátula">📎</button><textarea id="voxi-input" maxlength="1500" rows="1" placeholder="Escribe a Voxi…" aria-label="Mensaje para Voxi"></textarea><button type="submit" class="primary-button small">Enviar</button></form><div class="voxi-drop" aria-hidden="true">Suelta aquí tus audios</div>`;
   document.body.append(panel);
 
   // Botón de asistente (flotante, abajo a la derecha): abre y cierra el panel y avisa si Voxi espera permiso.
@@ -100,14 +100,21 @@
     toolRows.delete(data.name);
     row.className = 'tool ' + (data.ok ? 'ok' : 'fail');
     row.textContent = data.ok ? data.title : `${data.title}: ${data.error}`;
-    if (data.audio) audioCard(data.audio, data.title);
+    // Al dividir o generar varias locuciones quedan varios audios.
+    for (const audio of data.audios?.length ? data.audios : data.audio ? [data.audio] : []) audioCard(audio, data.title);
     if (data.ok && (data.profiles || ['voice_adapt_profile_to_qwen', 'voice_profile_from_audio'].includes(data.name))) refreshCloneProfiles();
     // Las voces que genera Voxi también aparecen en el panel «Última locución».
     if (data.ok && data.generation && window.showGenerationReport) window.showGenerationReport({ state: 'success', engine: data.generation.engine, voice: data.generation.voice, backend: data.generation.backend, seconds: data.generation.elapsed_seconds, note: data.generation.note });
     setSprite(data.ok ? 'exito' : 'error', data.ok ? '¡Hecho!' : 'Esa herramienta ha fallado', { settle: data.ok ? 1600 : 0 });
     scroll();
   }
+  let lastAudio = null;
+  async function intoProject(audio, title) {
+    await loadAudioInEditor(audio.path, audio.url, 'Audio de Voxi');
+    addAudioTake({ path: audio.path }, { name: `Voxi · ${title}`.slice(0, 60), tts: { mode: 'Voxi', text: title } });
+  }
   function audioCard(audio, title) {
+    lastAudio = { audio, title };
     const box = document.createElement('div'); box.className = 'voxi-audio';
     const name = document.createElement('span'); name.textContent = audio.path.split(/[\\/]/).pop(); name.title = audio.path;
     const element = document.createElement('audio'); element.controls = true; window.voiceStudio.playable(audio.url).then(url => { element.src = url; }).catch(() => {});
@@ -115,8 +122,7 @@
     const open = document.createElement('button'); open.type = 'button'; open.className = 'secondary-button small'; open.textContent = 'Abrir en el editor';
     open.onclick = async () => {
       try {
-        await loadAudioInEditor(audio.path, audio.url, 'Audio de Voxi');
-        addAudioTake({ path: audio.path }, { name: `Voxi · ${title}`.slice(0, 60), tts: { mode: 'Voxi', text: title } });
+        await intoProject(audio, title);
         focusEditor('effects');
         setStatus('Audio de Voxi cargado como nueva toma.');
       } catch (error) { setStatus(error.message); }
@@ -125,6 +131,28 @@
     reveal.onclick = () => window.voiceStudio.revealOutput(audio.path).catch(error => setStatus(error.message));
     row.append(open, reveal);
     box.append(name, element, row); log.append(box); scroll();
+  }
+  // Guardar, abrir o empezar un proyecto: lo hace el programa, que pregunta antes de sobrescribir o de perder tomas.
+  async function projectTask({ action, name, path }) {
+    const row = document.createElement('div'); row.className = 'tool run'; row.textContent = { save: 'Guardar proyecto', open: 'Abrir proyecto', new: 'Proyecto nuevo' }[action]; log.append(row); scroll();
+    const end = (ok, text) => { row.className = 'tool ' + (ok ? 'ok' : 'fail'); row.textContent = text; setSprite(ok ? 'exito' : 'error', ok ? '¡Hecho!' : 'No se ha hecho', { settle: 1600 }); scroll(); };
+    try {
+      if (action === 'save') {
+        // Lo último que ha hecho Voxi entra en el proyecto si no hay nada abierto.
+        if (!currentProject?.takes?.length && lastAudio) await intoProject(lastAudio.audio, lastAudio.title);
+        if (!currentProject?.takes?.length) return end(false, 'No hay ningún audio en el proyecto. Genera uno o ábrelo en el editor y vuelve a pedírmelo.');
+        const result = await saveCurrentProject({ name, quiet: true });
+        return end(result.ok, result.text);
+      }
+      if (currentProject?.takes?.some(take => take._source_path)) {
+        const answer = await openProjectModal({ title: 'Hay tomas sin guardar', message: 'Si sigues, se pierden las tomas del proyecto actual que no has guardado.', showCancel: true, confirmText: 'Seguir' });
+        if (!answer?.confirmed) return end(false, 'No he cambiado de proyecto.');
+      }
+      if (action === 'open') { const ok = await openSavedProject(path); return end(ok, ok ? `Proyecto «${name}» abierto.` : `No se pudo abrir el proyecto «${name}».`); }
+      await startNewProject();
+      if (name) { document.querySelector('#project-name-input').value = name; projectNameTyped = true; }
+      end(true, name ? `Proyecto nuevo «${name}». Se guardará con ese nombre cuando me lo pidas.` : 'Proyecto nuevo.');
+    } catch (error) { end(false, error.message); }
   }
   // Lo que Voxi ha entendido al preguntar: solo se apunta si la persona dice que sí. No bloquea la conversación.
   function lessonCard(lesson) {
@@ -167,7 +195,7 @@
   function pendingCard(pending) {
     const card = document.createElement('div'); card.className = 'voxi-card' + (pending.destructive ? ' destructive' : '');
     const text = document.createElement('p'); text.textContent = pending.summary;
-    const detail = document.createElement('small'); detail.textContent = pending.external ? `Herramienta del servidor MCP «${pending.external}».` : 'Se creará un archivo nuevo; no se toca nada de lo que ya tienes.';
+    const detail = document.createElement('small'); detail.textContent = pending.external ? `Herramienta del servidor MCP «${pending.external}».` : pending.name === 'voice_write_tags' ? 'Se escribe en el mismo archivo. El sonido no cambia.' : 'Se creará un archivo nuevo; no se toca nada de lo que ya tienes.';
     // El nombre del perfil se puede cambiar antes de crearlo.
     let rename = null;
     if (pending.rename) {
@@ -225,6 +253,7 @@
       for (const warning of result.warnings || []) note('Servidor MCP no disponible: ' + warning);
       if (result.pending) { pendingCard(result.pending); return; }
       if (result.reply) { bubble('bot', result.reply); setSprite('hablando', 'Voxi', { settle: Math.min(4200, 900 + result.reply.length * 28) }); speak(result.reply); }
+      if (result.project) await projectTask(result.project);
       if (result.lesson) lessonCard(result.lesson);
       if (result.watching) showWatch(); else if (watchCard && (result.lesson || result.process)) { watchCard.remove(); watchCard = null; }
       if (result.doubt) offerWatch(result.doubt);
@@ -249,7 +278,7 @@
     fileBox.hidden = !files.length;
     fileBox.replaceChildren(...files.map(file => {
       const item = document.createElement('span'), name = document.createElement('span'), time = document.createElement('small'), remove = document.createElement('button');
-      item.className = 'voxi-file'; name.textContent = file.name; name.title = file.path; time.textContent = clock(file.seconds);
+      item.className = 'voxi-file'; name.textContent = file.name; name.title = file.path; time.textContent = file.image ? 'imagen' : clock(file.seconds);
       remove.type = 'button'; remove.textContent = '✕'; remove.title = 'Quitar'; remove.setAttribute('aria-label', `Quitar ${file.name}`);
       remove.onclick = () => { files = files.filter(other => other !== file); renderFiles(); input.focus(); };
       item.append(name, time, remove); return item;
@@ -262,14 +291,16 @@
       const result = await window.voxi.attach(added);
       const first = !files.length;
       files = [...files, ...result.files];
-      if (files.length > MAX_FILES) { files = files.slice(0, MAX_FILES); result.rejected.push(`Puedo trabajar con ${MAX_FILES} audios a la vez como mucho.`); }
+      if (files.length > MAX_FILES) { files = files.slice(0, MAX_FILES); result.rejected.push(`Puedo trabajar con ${MAX_FILES} archivos a la vez como mucho.`); }
       renderFiles();
       for (const reason of new Set(result.rejected)) note(reason);
-      if (first && files.length && !working) chips(files.length > 1 ? ['Crea perfiles de voz con estos audios', 'Transcríbelos', 'Únelos uno tras otro'] : ['Crea un perfil de voz con este audio', 'Transcribe este audio', 'Convierte este audio a MP3']);
+      const sounds = files.filter(file => !file.image);
+      if (result.files.some(file => file.image) && !working) chips(['Ponle esta carátula']);
+      if (first && sounds.length && !working) chips(sounds.length > 1 ? ['Crea perfiles de voz con estos audios', 'Transcríbelos', 'Únelos uno tras otro'] : ['Crea un perfil de voz con este audio', 'Transcribe este audio', 'Convierte este audio a MP3']);
     } catch (error) { note(error.message); }
     input.focus();
   }
-  q('#voxi-attach').onclick = async () => { const result = await window.voiceStudio.selectAudioFiles({ title: 'Adjuntar audios para Voxi' }); if (!result.canceled) attach(result.filePaths); };
+  q('#voxi-attach').onclick = async () => { const result = await window.voiceStudio.selectAudioFiles({ title: 'Adjuntar audios o una carátula para Voxi', images: true }); if (!result.canceled) attach(result.filePaths); };
   window.voxi.onDrop((type, paths) => {
     const ready = panel.classList.contains('open') && !document.querySelector('dialog[open]');
     panel.classList.toggle('dropping', ready && type === 'enter');
@@ -289,6 +320,7 @@
 
   window.voxi.onEvent(data => {
     if (data.type === 'tool-start') toolStart(data);
+    else if (data.type === 'tool-progress') { const row = toolRows.get(data.name); if (row) row.textContent = data.title; }
     else if (data.type === 'tool-end') toolEnd(data);
     else if (data.type === 'watched') { watchCard?.querySelector('ol').append(...data.steps.map(step => Object.assign(document.createElement('li'), { textContent: step }))); scroll(); }
     else if (data.type === 'state') {
@@ -443,7 +475,7 @@
         add('+ Archivo', async () => { const result = await window.voiceStudio.selectAudioFile({ title: 'Audio que unir' }).catch(error => { processMessage.textContent = error.message; return { canceled: true }; }); if (!result.canceled) { step.files.push(result.filePath); renderSteps(); } });
         add('+ El audio de ese momento', () => { step.files.push(''); renderSteps(); });
       }
-      else if (step.kind === 'tags') { step.tags ||= {}; for (const [key, title] of [['title', 'Título'], ['artist', 'Artista'], ['album', 'Álbum'], ['genre', 'Género'], ['date', 'Año'], ['comment', 'Comentario']]) { const input = el('input', { type: 'text', maxLength: 200, placeholder: title, value: step.tags[key] || '' }); input.setAttribute('aria-label', title); input.oninput = () => { step.tags[key] = input.value; }; body.append(input); } }
+      else if (step.kind === 'tags') { step.tags ||= {}; for (const [key, title] of [['title', 'Título'], ['artist', 'Artista'], ['album', 'Álbum'], ['album_artist', 'Artista del álbum'], ['track', 'Número de pista'], ['genre', 'Género'], ['date', 'Año'], ['comment', 'Comentario']]) { const input = el('input', { type: 'text', maxLength: 200, placeholder: title, value: step.tags[key] || '' }); input.setAttribute('aria-label', title); input.oninput = () => { step.tags[key] = input.value; }; body.append(input); } }
       else if (step.kind === 'transcribe') list([['', 'En su idioma'], ['en', 'Traducir al inglés']], 'Idioma del texto');
       else if (step.kind === 'convert') list(formats, 'Formato');
       else if (step.kind === 'adapt') list([['', 'El perfil que diga al pedirlo'], ...profiles.map(name => [name, name])], 'Perfil');

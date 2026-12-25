@@ -24,7 +24,7 @@ Los campos `cinema_project`, `scene_id`, `track_name`, `position_seconds` y `tar
 - `voice_convert_audio`: perfiles del catálogo.
 - `voice_merge_audio`: concatenación o mezcla.
 - `voice_split_audio`: división por segundos.
-- `voice_write_tags`: título, artista y demás etiquetas, en una copia o en el mismo archivo (`in_place`).
+- `voice_write_tags`: título, artista y demás etiquetas, y la carátula (`cover_path`, solo en MP3), en una copia o en el mismo archivo (`in_place`).
 - `voice_transcribe`: Whisper.cpp o faster-whisper.
 
 ## Proyectos

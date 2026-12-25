@@ -8,12 +8,17 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub const MAX_FILES: usize = 10;
+/// Una imagen adjunta es la carátula.
+pub const IMAGE_EXT: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+pub fn is_image(path: &str) -> bool { Path::new(path).extension().is_some_and(|e| IMAGE_EXT.iter().any(|x| e.eq_ignore_ascii_case(x))) }
 
 /// Audios de la petición: los adjuntos y el que está abierto en el programa.
 #[derive(Clone, Default)]
 pub struct Files {
     pub attached: Vec<String>,
     pub open: Option<String>,
+    /// La imagen adjunta, para usarla de carátula.
+    pub image: Option<String>,
     /// Los adjuntos son nuevos en este mensaje: una ruta de antes es un despiste del modelo.
     pub fresh: bool,
 }
@@ -32,8 +37,8 @@ pub fn about_all(said: &str) -> bool {
 
 impl Files {
     pub fn from_context(context: &Value) -> Files {
-        let attached = context["files"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| Path::new(p).is_file()).take(MAX_FILES).map(str::to_string).collect();
-        Files { attached, open: context["audioPath"].as_str().map(str::to_string), fresh: false }
+        let (images, attached): (Vec<String>, Vec<String>) = context["files"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| Path::new(p).is_file()).take(MAX_FILES).map(str::to_string).partition(|p| is_image(p));
+        Files { attached, open: context["audioPath"].as_str().map(str::to_string), image: images.into_iter().next_back(), fresh: false }
     }
 
     /// «Este audio» según la frase (ya normalizada): el adjunto que nombra, el único que hay o, sin adjuntos, el abierto.
@@ -62,9 +67,10 @@ pub async fn check(engine: &Engine, payload: &Value) -> R<Value> {
     let (mut files, mut rejected) = (Vec::new(), Vec::new());
     for path in payload.as_array().ok_or("Faltan los archivos.")?.iter().filter_map(Value::as_str) {
         let name = file_name(path);
+        if is_image(path) && Path::new(path).is_file() { files.push(json!({ "path": path, "name": name, "image": true })); continue; }
         let known = Path::new(path).extension().is_some_and(|e| AUDIO_EXT.iter().any(|x| e.eq_ignore_ascii_case(x)));
-        if !known || !Path::new(path).is_file() { rejected.push(format!("«{name}» no es un audio que pueda abrir.")); continue; }
-        if files.len() == MAX_FILES { rejected.push(format!("Puedo trabajar con {MAX_FILES} audios a la vez como mucho.")); break; }
+        if !known || !Path::new(path).is_file() { rejected.push(format!("«{name}» no es un audio ni una imagen que pueda abrir.")); continue; }
+        if files.len() == MAX_FILES { rejected.push(format!("Puedo trabajar con {MAX_FILES} archivos a la vez como mucho.")); break; }
         let seconds = crate::audio::duration(&engine.layout, Path::new(path)).await;
         if seconds <= 0.0 { rejected.push(format!("«{name}» está dañado o no tiene sonido.")); continue; }
         files.push(json!({ "path": path, "name": name, "seconds": seconds }));
@@ -129,7 +135,7 @@ mod tests {
     }
     #[test]
     fn elige_el_audio() {
-        let files = |n: usize| Files { attached: ["/x/uno.wav", "/x/entrevista_dos.mp3"][..n].iter().map(|s| s.to_string()).collect(), open: Some("/x/abierto.wav".into()), fresh: true };
+        let files = |n: usize| Files { attached: ["/x/uno.wav", "/x/entrevista_dos.mp3"][..n].iter().map(|s| s.to_string()).collect(), open: Some("/x/abierto.wav".into()), fresh: true, ..Default::default() };
         assert_eq!(files(0).active("transcribe"), Some("/x/abierto.wav"));
         assert_eq!(files(1).active("transcribe este audio"), Some("/x/uno.wav"));
         assert_eq!(files(1).active("transcribe el audio activo"), Some("/x/abierto.wav"));

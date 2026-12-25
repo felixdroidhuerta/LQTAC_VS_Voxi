@@ -109,7 +109,7 @@ async fn run(app: &AppHandle, engine: &Arc<Engine>, op: &str, payload: Value) ->
             Ok(result)
         }
         "audio:batch" => batch(app, engine, payload).await,
-        "audio:selectFiles" => { let files = pick(app, title(&payload, "Seleccionar audios"), audio_filter(), "many").await; Ok(json!({ "canceled": files.is_empty(), "filePaths": files.iter().map(|f| p(f)).collect::<Vec<_>>() })) }
+        "audio:selectFiles" => { let files = pick(app, title(&payload, "Seleccionar audios"), if payload["images"] == true { let all = AUDIO_EXT.iter().chain(&crate::voxi_files::IMAGE_EXT).map(|s| s.to_string()).collect(); vec![("Audio e imágenes".into(), all)] } else { audio_filter() }, "many").await; Ok(json!({ "canceled": files.is_empty(), "filePaths": files.iter().map(|f| p(f)).collect::<Vec<_>>() })) }
         "audio:selectFile" => { let f = pick(app, title(&payload, "Seleccionar audio"), audio_filter(), "one").await; Ok(json!({ "canceled": f.is_empty(), "filePath": f.first().map(|x| p(x)) })) }
         "audio:selectImageFile" => { let f = pick(app, title(&payload, "Seleccionar carátula"), vec![("Imágenes".into(), vec!["jpg".into(), "jpeg".into(), "png".into(), "webp".into()])], "one").await; Ok(json!({ "canceled": f.is_empty(), "filePath": f.first().map(|x| p(x)) })) }
         "stt:selectModel" => { let f = pick(app, title(&payload, "Seleccionar modelo STT"), vec![("Modelo Whisper.cpp".into(), vec!["bin".into(), "gguf".into()])], "one").await; Ok(json!({ "canceled": f.is_empty(), "filePath": f.first().map(|x| p(x)) })) }

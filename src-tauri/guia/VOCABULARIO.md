@@ -10,7 +10,7 @@ Cada línea es `lo que se dice, otra forma, otra más → lo que se entiende`. S
 - que me lea, que me lo lea, que lo lea, que la lea, que lea, léeme esto, léeme, léelo, lee esto, lee, leer → genera
 - que diga, que me diga, diciendo, di esto, di, dime esto, diga, diciéndome → genera
 - que hable, que suene la voz de, quiero oír a, quiero oír, quiero escuchar a, quiero escuchar, necesito oír, necesito escuchar, quiero oírlo, hazme oír → genera con
-- narra, nárrame, narrar, locuta, locútame, locución de, pronuncia, recita, haz un audio, hazme un audio, haz una prueba, hazme una prueba, crea un audio, créame un audio, genérame, generar → genera
+- narra, nárrame, narrar, locuta, locútame, locución de, pronuncia, recita, haz un audio, hazme un audio, haz una prueba, hazme una prueba, crea un audio, créame un audio, genérame, generar, graba, grábame, grabar, pásame a voz, pásalo a voz, pasa a voz, convierte a voz, ponle voz a → genera
 - más despacio, despacito, más lento, más lenta, lentamente, con calma, sin prisa, pausado, pausada → más despacio
 - más deprisa, rapidito, rapidita, bien rápido, más rápido, más rápida, rápido, rápida, deprisa, a toda prisa, ligero → más rápido
 

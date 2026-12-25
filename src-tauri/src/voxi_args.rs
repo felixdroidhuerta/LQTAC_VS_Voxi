@@ -372,9 +372,11 @@ pub async fn prepare(engine: &Engine, name: &str, mut a: Value, said: &str, file
         "voice_write_tags" => {
             a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);
             let tags: serde_json::Map<String, Value> = a["tags"].as_object().into_iter().flatten().filter(|(k, v)| crate::voxi_steps::tag_name(k) != k.as_str() && v.as_str().is_some_and(|t| !t.trim().is_empty())).map(|(k, v)| (k.clone(), v.clone())).collect();
-            if tags.is_empty() { return err("¿Qué escribo? Por ejemplo «título: Cuña de Navidad, artista: LQTAC»."); }
+            let cover = a["cover_path"].as_str().filter(|c| voxi_files::is_image(c) && Path::new(c).is_file()).map(str::to_string);
+            if tags.is_empty() && cover.is_none() { return err("¿Qué escribo? Por ejemplo «título: Cuña de Navidad, artista: LQTAC»."); }
             // Como en la pestaña IDTAG: en el mismo archivo.
             a = json!({ "input_path": a["input_path"], "tags": tags, "in_place": true });
+            if let Some(c) = cover { a["cover_path"] = json!(c); }
         }
         "voice_split_audio" => {
             a["input_path"] = json!(audio_path(engine, &a["input_path"], files, &said)?);

@@ -8,6 +8,7 @@ DATA=$(mktemp -d)
 ffmpeg -hide_banner -loglevel error -f lavfi -i "sine=frequency=330:duration=4" -af "volume=6,apulsator=hz=1.5" -ar 22050 "$DATA/voz_de_prueba.wav"
 cp "$DATA/voz_de_prueba.wav" "$DATA/marta_muestra.wav"
 echo nada > "$DATA/notas.txt"
+ffmpeg -hide_banner -loglevel error -f lavfi -i "color=c=purple:s=300x300" -frames:v 1 "$DATA/caratula.jpg"
 ffmpeg -hide_banner -loglevel error -f lavfi -i "aevalsrc=0.8*sin(440*t)|0.2*sin(880*t)*gt(t\,1):s=22050:d=3" "$DATA/dos_canales.wav"
 python3 "$ROOT/test/fake_llama_server.py" 18765 & FAKE=$!
 trap 'kill $FAKE 2>/dev/null' EXIT

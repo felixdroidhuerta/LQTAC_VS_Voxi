@@ -8,6 +8,7 @@ use crate::engine::Engine;
 use crate::tts::{self, MATXA, QWEN_SPEAKERS};
 use crate::voxi_args::{self, has, mentions, plain};
 use crate::voxi_files::{self, Files};
+use crate::voxi_lines;
 use crate::voxi_steps;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -280,7 +281,7 @@ async fn in_steps(engine: &Engine, request: &str, files: &Files) -> Option<(Dire
             let usual = engine.voxi.memory.usual().filter(|u| u["engine"] == "clone" || u["voice"].is_string()).unwrap_or(json!({ "engine": "edge", "voice": "es-ES-ElviraNeural" }));
             (String::new(), usual)
         } None => return None };
-        if !read.left.iter().all(|w| VOICE_WORDS.contains(&w.as_str()) || name.split(' ').any(|n| n == w)) { return None; }
+        if !read.left.iter().all(|w| VOICE_WORDS.contains(&w.as_str()) || (w == "catalan" && voice["engine"] == "matxa") || name.split(' ').any(|n| n == w)) { return None; }
         // El estilo con palabras solo lo entiende Qwen.
         if read.voice.contains_key("instruct") && voice["engine"] != "qwen" { return None; }
         let engine_id = voice["engine"].as_str().unwrap_or("edge");
@@ -350,6 +351,7 @@ pub async fn tags(engine: &Engine, raw: &str, files: &Files, own: &[Entry]) -> O
             None => { let list = crate::voxi_processes::tags_in_words(&json!(found["tags"].as_object().into_iter().flatten().filter(|(k, _)| voxi_steps::tag_name(k) != k.as_str()).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>())); if list.is_empty() { format!("«{name}» no tiene etiquetas.") } else { format!("«{name}» tiene {list}.") } }
         }));
     }
+    if let Some(found) = cover(raw, files, own) { return Some(found); }
     let (before, tags) = voxi_steps::tags(raw)?;
     if before.is_empty() { return Some(Direct::Call("voice_write_tags", json!({ "tags": tags }))); }
     let read = voxi_steps::read(&interpret(&before, own), &files.attached, false);
@@ -357,6 +359,86 @@ pub async fn tags(engine: &Engine, raw: &str, files: &Files, own: &[Entry]) -> O
     let mut steps = read.steps;
     steps.push(json!({ "kind": "tags", "value": null, "tags": tags }));
     Some(Direct::Call("voxi_process", json!({ "process": { "steps": steps }, "input_path": files.active(&said).filter(|p| Path::new(p).is_file()) })))
+}
+/// Varias locuciones de una vez. Usa la frase tal como se escribió: el vocabulario no debe tocar los textos.
+pub async fn lines(engine: &Engine, raw: &str, files: &Files, own: &[Entry]) -> Option<Direct> {
+    if voxi_lines::asks_without_text(raw) {
+        // «Genera cuatro frases con Elvira»: solo faltan los textos.
+        return Some(Direct::Say("¿Qué textos leo? Escríbemelos uno por línea, por ejemplo:\nGenera estas frases con Elvira:\n1. Bienvenidos\n2. Gracias por llamar".into()));
+    }
+    if !raw.contains([':', '«', '"', '“', '\n']) { return None; }
+    let names = voice_names(engine).await;
+    let found = voxi_lines::read(raw, &names)?;
+    // Los pasos que siguen a las locuciones salen de la petición sin los textos.
+    let request = interpret(&format!("{}: x", found.request), own);
+    let request = &request[..text_start(&request)];
+    let mut read = voxi_steps::read(request, &files.attached, true);
+    let mut known = String::new();
+    for (name, id) in &names { if found.lines.iter().any(|l| l.voice.as_ref() == Some(id)) { known += &format!(" {name}"); } }
+    if found.lines.iter().all(|l| l.voice.as_ref().is_some_and(|v| v.starts_with("matxa|"))) { known += " catalan"; }
+    if read.unclear || !read.left.iter().all(|w| VOICE_WORDS.contains(&w.as_str()) || known.split(' ').any(|n| n == w)) { return None; }
+    if found.lines.len() > voxi_lines::MAX_LINES { return Some(Direct::Say(format!("Puedo hacer {} locuciones de una vez como mucho. Pídemelas en varias tandas.", voxi_lines::MAX_LINES))); }
+    let usual = engine.voxi.memory.usual().and_then(|u| Some(format!("{}|{}", u["engine"].as_str()?, u[if u["engine"] == "clone" { "profile" } else { "voice" }].as_str()?))).unwrap_or("edge|es-ES-ElviraNeural".into());
+    let list: Vec<Value> = found.lines.iter().map(|l| {
+        let mut line = json!({ "value": l.voice.as_ref().unwrap_or(&usual), "text": l.text });
+        for (k, v) in &read.voice { line[k] = v.clone(); }
+        if plain(request).contains("openvoice") { line["clone_engine"] = json!("openvoice"); }
+        line
+    }).collect();
+    // El estilo con palabras solo lo entiende Qwen.
+    if read.voice.contains_key("instruct") && !list.iter().all(|l| l["value"].as_str().unwrap_or("").starts_with("qwen|")) { return None; }
+    let mut steps = vec![json!({ "kind": "batch", "value": null, "lines": list })];
+    steps.append(&mut read.steps);
+    // El formato, lo último: unir vuelve a crear el audio.
+    if found.join { let at = steps.iter().position(|s| s["kind"] == "convert" || s["kind"] == "transcribe").unwrap_or(steps.len()); steps.insert(at, json!({ "kind": "merge", "value": "append", "files": [""] })); }
+    (steps.len() <= crate::voxi_processes::MAX_STEPS).then(|| Direct::Call("voxi_process", json!({ "process": { "steps": steps } })))
+}
+/// Cómo se nombra cada voz. Un perfil propio manda sobre una voz de Edge que se llame igual, y España sobre América.
+async fn voice_names(engine: &Engine) -> Vec<(String, String)> {
+    let common = ["prueba", "voz", "audio", "texto", "narrador", "narracion", "locucion", "espanol"];
+    let mut out: Vec<(String, String)> = tts::list_profiles(&engine.layout).iter().filter_map(|p| p["name"].as_str()).filter(|n| !common.contains(&plain(n).as_str())).map(|n| (plain(n), format!("clone|{n}"))).collect();
+    let mut voices = engine.voxi.edge_voices(&engine.http).await;
+    voices.sort_by_key(|v| !v.starts_with("es-ES"));
+    out.extend(voices.iter().filter(|v| v.starts_with("es-")).map(|v| (plain(v.rsplit('-').next().unwrap_or("")).replace("multilingual", "").replace("neural", ""), format!("edge|{v}"))));
+    out.extend(QWEN_SPEAKERS.iter().map(|v| (v.replace('_', " "), format!("qwen|{v}"))));
+    out.extend(MATXA.iter().flat_map(|(_, v)| v.iter()).map(|v| (v.to_string(), format!("matxa|{v}"))));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|(n, _)| !n.is_empty() && seen.insert(n.clone()));
+    out
+}
+/// Poner la carátula, sola o con lo demás que se pida. La imagen es la que se ha adjuntado.
+fn cover(raw: &str, files: &Files, own: &[Entry]) -> Option<Direct> {
+    let re = |p: &str| regex::Regex::new(p).unwrap();
+    let mut raw = raw.to_string();
+    if let Some(image) = &files.image { raw = re(&format!("(?i){}", regex::escape(&voxi_files::file_name(image)))).replace_all(&raw, "imagen").to_string(); }
+    let named = re(r"(?i)\b(?:car[áa]tula|portada|cover)\b").is_match(&raw);
+    if raw.contains(['?', ':', '«', '"']) && !named || !(named || files.image.is_some() && re(r"(?i)\b(?:imagen|foto|fotograf[íi]a|logo)\b").is_match(&raw)) { return None; }
+    if raw.contains('?') || re(r"(?i)^\W*(?:genera|di|lee|dime)\b").is_match(&raw) { return None; }
+    if re(r"(?i)\b(?:qu[íi]ta|borra|elimina)\w*\s+(?:la|esa|esta)\s+(?:car[áa]tula|portada|imagen|foto)").is_match(&raw) { return Some(Direct::Say("Todavía no sé quitar una carátula. Si adjuntas otra imagen, la cambio por esa.".into())); }
+    let Some(image) = &files.image else { return Some(Direct::Say("Adjúntame la imagen con 📎 (JPG, PNG o WebP) y vuelve a pedírmelo.".into())) };
+    let noun = r"(?:car[áa]tula|portada|cover|imagen|foto(?:graf[íi]a)?|logo)";
+    let phrase = format!(r"(?i)[,;.]?\s*(?:\by\s+)?(?:\b(?:quiero\s+)?(?:que\s+)?(?:lleve|tenga|pon(?:le|lo|me|la|sela)?|p[óo]n(?:sela|la)|usa|utiliza|mete(?:le)?|a[ñn]ade(?:le)?|c[áa]mbia(?:le)?|guarda(?:le)?|escribe(?:le)?)\s+)?(?:\b(?:esta|este|la|el|una|esa|mi|de|como|con|en|que|te|he|adjunto|adjuntado|por)\s+)*{noun}\b(?:\s+(?:adjunt[ao]|que (?:te )?(?:adjunto|he adjuntado|he pasado|paso)|(?:de|como|para)(?: la| el)? {noun}))*(?:\s+(?:del?|al?|a este|a ese|en el|en este) (?:audio|mp3|archivo|canci[óo]n|disco|[áa]lbum))?(?:\s+por (?:esta|la|una|otra)(?: (?:adjunta|nueva|imagen|foto|otra|que (?:te )?(?:adjunto|he adjuntado)))*)?");
+    let rest = re(&phrase).replace_all(&raw, " , ").to_string();
+    let rest = re(r"(?i)^[\s,;.]*(?:y\s+)?|[\s,;.]*(?:\by)?[\s,;.]*$").replace_all(&rest, "").to_string();
+    let rest = re(r"\s*,[\s,]*").replace_all(&rest, ", ").to_string();
+    let (mut steps, mut tags) = (Vec::new(), json!({}));
+    if !rest.is_empty() {
+        let before = match voxi_steps::tags(&rest) { Some((before, found)) => { tags = json!(found); before } None => rest };
+        if !before.is_empty() { let read = voxi_steps::read(&interpret(&before, own), &files.attached, false); if read.unclear || !read.left.is_empty() { return None; } steps = read.steps; }
+    }
+    let said = plain(&raw);
+    let Some(path) = files.active(&said).filter(|p| Path::new(p).is_file()) else { return Some(Direct::Say(files.missing())) };
+    // Solo un MP3 lleva carátula: si no lo es, se convierte antes.
+    let formats: Vec<&Value> = steps.iter().filter(|s| s["kind"] == "convert").collect();
+    if formats.iter().any(|s| !s["value"].as_str().unwrap_or("").starts_with("mp3")) { return Some(Direct::Say("La carátula solo cabe en un MP3. Pídemelo en MP3 y te la pongo.".into())); }
+    let mp3 = path.to_lowercase().ends_with(".mp3");
+    if steps.is_empty() && mp3 { return Some(Direct::Call("voice_write_tags", json!({ "tags": tags, "cover_path": image }))); }
+    // Al editar ya sale un MP3.
+    if formats.is_empty() && steps.is_empty() { steps.push(json!({ "kind": "convert", "value": "mp3" })); }
+    let mut last = json!({ "kind": "tags", "value": null, "tags": tags });
+    last["cover"] = json!(image);
+    steps.push(last);
+    Some(Direct::Call("voxi_process", json!({ "process": { "steps": steps }, "input_path": path })))
 }
 async fn simple(engine: &Engine, request: &str, files: &Files) -> Option<Direct> {
     let at = text_start(request);
@@ -437,6 +519,21 @@ fn length(seconds: f64) -> String {
 mod tests {
     use super::*;
     use crate::paths::Layout;
+    #[test]
+    fn la_caratula_es_la_imagen_adjunta() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |n: &str| { let p = dir.path().join(n); std::fs::write(&p, "x").unwrap(); p.to_string_lossy().to_string() };
+        let (mp3, wav, image) = (file("a.mp3"), file("b.wav"), file("logo.jpg"));
+        let files = |audio: &str| Files { attached: vec![audio.to_string()], image: Some(image.clone()), ..Default::default() };
+        for said in ["ponle esta carátula", "pon logo.jpg de portada", "cámbiale la carátula al mp3 por esta", "añádele la imagen que te he adjuntado"] {
+            assert_eq!(cover(said, &files(&mp3), &[]), Some(Direct::Call("voice_write_tags", json!({ "tags": {}, "cover_path": image }))), "{said}");
+        }
+        // Solo cabe en un MP3: antes se convierte.
+        let Some(Direct::Call("voxi_process", args)) = cover("ponle esta carátula y de título Navidad", &files(&wav), &[]) else { panic!() };
+        assert_eq!(args["process"]["steps"], json!([{ "kind": "convert", "value": "mp3" }, { "kind": "tags", "value": null, "tags": { "title": "Navidad" }, "cover": image }]));
+        assert!(matches!(cover("ponle una carátula", &Files { attached: vec![mp3.clone()], ..Default::default() }, &[]), Some(Direct::Say(_))));
+        assert_eq!(cover("genera con Elvira: mira la portada", &files(&mp3), &[]), None);
+    }
     #[test]
     fn subir_no_siempre_es_el_volumen() {
         for (said, means) in [("súbele un 20 por ciento la velocidad", "sube un 20 por ciento la velocidad"), ("sube los graves 6 dB", "sube los graves 6 dB"), ("súbelo un 20%", "sube el volumen un 20%"), ("sube el volumen y los graves", "sube el volumen y los graves")] { assert_eq!(interpret(said, &[]), means, "{said}"); }

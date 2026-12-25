@@ -14,6 +14,7 @@
     if (typeof value.filePath === 'string' && value.url === undefined && /\.(png|jpe?g|webp)$/i.test(value.filePath)) value.url = toUrl(value.filePath);
     if (Array.isArray(value.files)) value.files = value.files.map(withUrls);
     if (value.audio) value.audio = withUrls(value.audio);
+    if (Array.isArray(value.audios)) value.audios = value.audios.map(withUrls);
     return value;
   }
   // Audio reproducible: se lee el archivo y se entrega como blob. El reproductor de WebKit (Linux) no abre el

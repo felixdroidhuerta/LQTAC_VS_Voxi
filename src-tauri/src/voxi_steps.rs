@@ -238,7 +238,7 @@ fn formats(r: &mut Reader) -> bool {
             w => match crate::voxi_args::format("", &if khz > 0.0 { format!("{w} {khz}khz") } else { w.to_string() }) { Some(f) => f, None => return false },
         };
         if r.action(at) != Some("quita") { r.verb(at, &["convierte", "pon", "genera"]); }
-        r.add(at, json!({ "kind": "convert", "value": id, "for": g[0].contains("para ") }));
+        r.add(at, json!({ "kind": "convert", "value": id, "for": g[0].contains("para ") || g[1] == "centralita" }));
         true
     });
     // «Wav de 16 kHz para la centralita»: el formato ya está dicho y lo otro es para qué lo quiere.
@@ -446,7 +446,7 @@ fn cuts(r: &mut Reader, unclear: &mut bool) {
 
 // ---- Etiquetas (IDTAG) ----
 
-const TAGS: [(&str, &str, &str); 8] = [("t[ií]tulo", "title", "título"), ("artista", "artist", "artista"), ("autor", "artist", "artista"), ("[áa]lbum", "album", "álbum"), ("g[ée]nero", "genre", "género"), ("a[ñn]o", "date", "año"), ("comentario", "comment", "comentario"), ("pista n[úu]mero", "track", "pista")];
+const TAGS: [(&str, &str, &str); 9] = [("(?:artista|int[ée]rprete|autor) del [áa]lbum", "album_artist", "artista del álbum"), ("t[ií]tulo", "title", "título"), ("artista", "artist", "artista"), ("autor", "artist", "artista"), ("[áa]lbum", "album", "álbum"), ("g[ée]nero", "genre", "género"), ("a[ñn]o", "date", "año"), ("comentario", "comment", "comentario"), ("(?:n[úu]mero de )?pista(?: n[úu]mero)?", "track", "número de pista")];
 pub fn tag_name(key: &str) -> &str { TAGS.iter().find(|(_, k, _)| *k == key).map_or(key, |(_, _, name)| name) }
 fn tag_key(word: &str) -> Option<&'static str> { TAGS.iter().find(|(p, _, _)| re(&format!("(?i)^{p}$")).is_match(word)).map(|(_, k, _)| *k) }
 /// «Ponle de título Cuña de Navidad y de artista LQTAC»: las etiquetas y lo que se pide antes de ellas. Necesita la frase
@@ -458,7 +458,7 @@ pub fn tags(raw: &str) -> Option<(String, Map<String, Value>)> {
     if let Some(c) = re(&format!(r#"(?i)^\s*(?:pon(?:le)?|escribe(?:le)?)\s+[«"“]?(.{{2,200}}?)[»"”]?\s+(?:como|de|en el)\s+({keys})\s*\.?\s*$"#)).captures(raw) {
         if !re(&format!(r"(?i)\b(?:{keys})\b")).is_match(&c[1]) { return Some((String::new(), Map::from_iter([(tag_key(&c[2])?.to_string(), json!(c[1].trim()))]))); }
     }
-    let mark = re(&format!(r#"(?i)(?:[,;.]\s*|\by\s+)?(?:\b(?:pon(?:le|lo)?|ponme|cambia(?:le)?|escribe(?:le)?|edita|a[ñn]ade(?:le)?|rellena|actualiza)\s+)?(?:\b(?:de|el|la|como|con|al|en el)\s+)*\b({keys})\b\s*(?::|=|\b(?:es|sea|ser[áa]|a|por|de)\b)?\s*"#));
+    let mark = re(&format!(r#"(?i)(?:[,;.]\s*|\by\s+)?(?:\b(?:pon(?:le|lo)?|ponme|cambia(?:le)?|escribe(?:le)?|edita|a[ñn]ade(?:le)?|rellena|actualiza)\s+)?(?:\b(?:de|del|el|la|que|es|sea|como|con|al|en el)\s+)*\b({keys})\b\s*(?::|=|\b(?:es|sea|ser[áa]|a|por|de)\b)?\s*"#));
     let found: Vec<(usize, usize, &str)> = mark.captures_iter(raw).map(|c| (c.get(0).unwrap().start(), c.get(0).unwrap().end(), c.get(1).unwrap().as_str())).collect();
     let (start, _, _) = found.first()?;
     let before = raw[..*start].trim().to_string();
@@ -468,20 +468,25 @@ pub fn tags(raw: &str) -> Option<(String, Map<String, Value>)> {
         let value = raw[*from..to.max(*from)].trim().trim_matches(|c: char| "«»\"“”',;.".contains(c) || c.is_whitespace()).to_string();
         // «Pon un título que…» no da el título.
         if value.is_empty() || value.chars().count() > 200 || ["que ", "del ", "este ", "ese "].iter().any(|w| value.to_lowercase().starts_with(w)) { return None; }
-        tags.insert(tag_key(word)?.into(), json!(value));
+        let key = tag_key(word)?;
+        // «Súbele el volumen a la pista»: la pista es el audio. «3 de 12» se escribe 3/12.
+        let value = if key == "track" { let c = re(r"(?i)^(?:n[úu]mero |la )?(\d{1,3})(?:\s*(?:de|/)\s*(\d{1,3}))?$").captures(&value)?; c.get(2).map_or(c[1].to_string(), |total| format!("{}/{}", &c[1], total.as_str())) } else { value };
+        tags.insert(key.into(), json!(value));
     }
     // Lo de antes tiene que ser una petición corriente, sin texto que leer.
     if before.contains([':', '«', '"', '“']) || ["genera", "di", "lee", "diga", "lea", "busca", "dime", "cual", "que", "crea", "perfil", "proyecto"].iter().any(|w| plain(&before).split(' ').any(|b| b == *w)) { return None; }
-    let verb = !before.is_empty() || re(r"(?i)^\W*(?:pon|cambia|escribe|edita|a[ñn]ade|rellena|actualiza|de\s|con\s|el\s)").is_match(raw) || raw[..found[0].1].contains([':', '=']);
+    let verb = !before.is_empty() || re(r"(?i)^\W*(?:pon|cambia|escribe|edita|a[ñn]ade|rellena|actualiza|de\s|con\s|el\s|es\s)").is_match(raw) || raw[..found[0].1].contains([':', '=']) || tags.contains_key("track");
     verb.then_some((before, tags))
 }
 /// Etiqueta por la que se pregunta: «¿qué título tiene este audio?». `Some(None)` es por todas.
 pub fn asks_tag(raw: &str) -> Option<Option<&'static str>> {
     let text = plain(raw);
     let words: Vec<&str> = text.split(' ').collect();
-    let key = raw.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).find_map(tag_key);
+    let key = if text.contains(" del album") && ["artista", "interprete", "autor"].iter().any(|w| words.contains(w)) { Some("album_artist") } else { raw.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).find_map(tag_key) };
+    // «¿Qué título tiene esta pista?»: la pista es el audio.
+    let key = if key == Some("track") { raw.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter_map(tag_key).find(|k| *k != "track").or(key) } else { key };
     let all = ["etiquetas", "metadatos", "idtag", "tags"].iter().any(|w| words.contains(w));
-    let known = ["que", "cual", "cuales", "es", "tiene", "lleva", "hay", "son", "dime", "titulo", "artista", "autor", "album", "genero", "ano", "comentario", "etiquetas", "metadatos", "idtag", "tags", "ensename", "mira", "puesto", "puestas"];
+    let known = ["quien", "numero", "interprete", "que", "cual", "cuales", "es", "tiene", "lleva", "hay", "son", "dime", "titulo", "artista", "autor", "album", "genero", "ano", "comentario", "etiquetas", "metadatos", "idtag", "tags", "ensename", "mira", "puesto", "puestas"];
     ((raw.contains('?') || ["que", "cual", "dime", "ensename", "mira"].contains(&words[0])) && (key.is_some() || all) && words.iter().all(|w| known.contains(w) || crate::voxi_guide::FILLER.contains(w))).then_some(if all { None } else { key })
 }
 

@@ -41,6 +41,15 @@ pub fn label(step: &Value) -> String {
         "audio" => if text.is_empty() { "Usar el audio que adjuntes".into() } else { format!("Usar «{}»", voxi_files::file_name(text)) },
         "profile" => if text.is_empty() { "Crear un perfil de voz para Qwen3".into() } else { format!("Crear el perfil de voz «{text}» para Qwen3") },
         "generate" => { let rate = step["rate"].as_f64().filter(|r| *r != 0.0).map(|r| format!(", velocidad {r:+} %")).unwrap_or_default(); let pitch = step["pitch"].as_f64().filter(|r| *r != 0.0).map(|r| format!(", tono {r:+}")).unwrap_or_default(); let volume = step["volume"].as_f64().filter(|r| *r != 0.0).map(|r| format!(", volumen {r:+} %")).unwrap_or_default(); let said = step["text"].as_str().filter(|t| !t.is_empty()).map(|t| format!(": «{}»", t.chars().take(80).collect::<String>())).unwrap_or_default(); format!("Generar con {}{rate}{pitch}{volume}{said}", voice_label(text)) }
+        "batch" => {
+            let lines = lines(step);
+            let clip = |t: &str| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t.to_string() };
+            let voice = |l: &Value| voice_label(l["value"].as_str().unwrap_or(""));
+            let same = lines.windows(2).all(|w| w[0]["value"] == w[1]["value"]);
+            let rate = lines.first().and_then(|l| l["rate"].as_f64()).filter(|r| *r != 0.0).map(|r| format!(", velocidad {r:+} %")).unwrap_or_default();
+            let list: Vec<String> = lines.iter().take(6).map(|l| { let t = clip(l["text"].as_str().unwrap_or("")); if same { format!("«{t}»") } else { format!("{}: «{t}»", voice(l)) } }).collect();
+            format!("Generar {} locuciones{}{rate}: {}{}", lines.len(), if same { format!(" con {}", lines.first().map(voice).unwrap_or_default()) } else { String::new() }, list.join(", "), if lines.len() > 6 { format!(" y {} más", lines.len() - 6) } else { String::new() })
+        }
         "effect" => {
             let mut detail = Vec::new();
             if let Some(i) = step["intensity"].as_f64() { detail.push(format!("intensidad {i} %")); }
@@ -55,8 +64,12 @@ pub fn label(step: &Value) -> String {
         }
         "keep" => match text.split_once('-') { Some(("", b)) => format!("Dejar solo los últimos {b} s"), Some((a, b)) if a.contains('%') || b.contains('%') => format!("Dejar solo del {a} al {b} del audio"), Some((a, b)) => format!("Dejar solo de {a} a {b} s"), None => String::new() },
         "split" => if let Some(t) = text.strip_prefix("cada ") { format!("Dividir cada {t} s") } else if text.ends_with("partes") { format!("Dividir en {text} iguales") } else { format!("Dividir en los segundos {text}") },
+        "merge" if merge_files(step) == [""] => "Unirlas en un solo audio".into(),
         "merge" => { let files: Vec<String> = merge_files(step).iter().map(|f| if f.is_empty() { "el audio de ese momento".into() } else { voxi_files::file_name(f).to_string() }).collect(); format!("{}{}", match text { "mix" => "Mezclar", "stereo" => "Poner uno en cada canal", _ => "Unir" }, if files.is_empty() { " los audios que adjuntes".into() } else { format!(": {}", files.join(if text == "append" { " → " } else { ", " })) }) }
-        "tags" => format!("Escribir {}", tags_in_words(&step["tags"])),
+        "tags" => {
+            let (tags, cover) = (tags_in_words(&step["tags"]), step["cover"].as_str().map(|c| format!("la carátula {}", voxi_files::file_name(c))));
+            match cover { Some(c) if tags.is_empty() => format!("Poner {c}"), Some(c) => format!("Escribir {tags} y poner {c}"), None => format!("Escribir {tags}") }
+        }
         "volume" => format!("Volumen {:+} %", amount(step)),
         "trim_start" => format!("Quitar los primeros {} s", amount(step)),
         "trim_end" => format!("Quitar los últimos {} s", amount(step)),
@@ -70,6 +83,8 @@ pub fn label(step: &Value) -> String {
 pub fn tags_in_words(tags: &Value) -> String { tags.as_object().into_iter().flatten().filter_map(|(k, v)| Some(format!("{} «{}»", voxi_steps::tag_name(k), v.as_str().filter(|v| !v.is_empty())?))).collect::<Vec<_>>().join(", ") }
 /// Los audios de un paso «unir». Uno vacío es el que lleve el proceso en ese momento; sin ninguno, los que se adjunten.
 fn merge_files(step: &Value) -> Vec<String> { step["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect() }
+/// Las locuciones de un lote.
+fn lines(step: &Value) -> Vec<Value> { step["lines"].as_array().cloned().unwrap_or_default() }
 fn is(step: &Value, kind: &str) -> bool { step["kind"] == kind }
 fn steps(process: &Value) -> Vec<Value> { process["steps"].as_array().cloned().unwrap_or_default() }
 /// Hay que decir el texto al pedirlo.
@@ -81,7 +96,7 @@ pub fn needs_files(process: &Value) -> bool { steps(process).iter().any(|s| is(s
 /// Un paso pide el audio al lanzarlo, o el primero que toca un audio ni lo genera ni lo trae: hace falta uno.
 pub fn needs_audio(process: &Value) -> bool {
     let steps = steps(process);
-    steps.iter().any(asks_audio) || steps.iter().find(|s| !is(s, "adapt")).is_some_and(|s| if is(s, "merge") { merge_files(s).iter().any(String::is_empty) } else { !is(s, "generate") && !is(s, "audio") })
+    steps.iter().any(asks_audio) || steps.iter().find(|s| !is(s, "adapt")).is_some_and(|s| if is(s, "merge") { merge_files(s).iter().any(String::is_empty) } else { !is(s, "generate") && !is(s, "batch") && !is(s, "audio") })
 }
 /// Nombre que se propone para el perfil que crea el proceso, si no lo lleva ya puesto: el que se ha dicho o el del
 /// archivo del que sale. None si no hay que preguntarlo.
@@ -129,7 +144,7 @@ fn checked(process: &Value) -> R<Value> {
             "split" if !split_points(&text, 36000.0).is_empty() => json!(text),
             "split" => return bad("escribe «4 partes», «cada 10» o los segundos separados por punto y coma: «10; 25»."),
             "merge" if named(&MERGES, &text).is_some() => json!(text),
-            "tags" => Value::Null,
+            "tags" | "batch" => Value::Null,
             "adapt" | "audio" => json!(text),
             "profile" => json!(text.chars().take(40).collect::<String>()),
             _ => return bad("no se reconoce."),
@@ -147,13 +162,25 @@ fn checked(process: &Value) -> R<Value> {
             }
             "merge" => {
                 let files = merge_files(step);
-                if files.len() == 1 || (text == "stereo" && !files.is_empty() && files.len() != 2) || files.len() > 20 { return bad(if text == "stereo" { "para dos canales hacen falta dos audios." } else { "hacen falta al menos dos audios." }); }
+                if (files.len() == 1 && !files[0].is_empty()) || (text == "stereo" && !files.is_empty() && files.len() != 2) || files.len() > 20 { return bad(if text == "stereo" { "para dos canales hacen falta dos audios." } else { "hacen falta al menos dos audios." }); }
                 out["files"] = json!(files);
             }
             "tags" => {
                 let tags: serde_json::Map<String, Value> = step["tags"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), json!(v.as_str()?.trim().chars().take(200).collect::<String>())))).filter(|(k, v)| voxi_steps::tag_name(k) != k && v != "").collect();
-                if tags.is_empty() { return bad("escribe alguna etiqueta."); }
+                // La carátula solo se pone al momento: un proceso guardado no la lleva.
+                if let Some(cover) = step["cover"].as_str().filter(|c| voxi_files::is_image(c) && Path::new(c).is_file()) { out["cover"] = json!(cover); }
+                if tags.is_empty() && out["cover"].is_null() { return bad("escribe alguna etiqueta."); }
                 out["tags"] = Value::Object(tags);
+            }
+            "batch" => {
+                let list: Vec<Value> = lines(step).iter().filter_map(|l| {
+                    let mut line = json!({ "value": l["value"].as_str().filter(|v| v.contains('|'))?, "text": l["text"].as_str().map(|t| t.trim().chars().take(5000).collect::<String>()).filter(|t| !t.is_empty())? });
+                    for (key, limit) in [("rate", 50.0), ("pitch", 100.0), ("volume", 50.0)] { if let Some(v) = l[key].as_f64().filter(|v| *v != 0.0) { line[key] = json!(v.clamp(-limit, limit)); } }
+                    for key in ["instruct", "clone_engine"] { if let Some(t) = l[key].as_str().filter(|t| !t.is_empty()) { line[key] = json!(t.chars().take(200).collect::<String>()); } }
+                    Some(line)
+                }).take(crate::voxi_lines::MAX_LINES).collect();
+                if list.is_empty() { return bad("falta el texto de las locuciones."); }
+                out["lines"] = json!(list);
             }
             "generate" => { keep("pitch", -100.0, 100.0, 0.0); keep("volume", -50.0, 50.0, 0.0); for key in ["instruct", "clone_engine"] { if let Some(t) = step[key].as_str().filter(|t| !t.is_empty()) { out[key] = json!(t.chars().take(200).collect::<String>()); } } }
             _ => {}
@@ -262,6 +289,17 @@ async fn voice_args(engine: &Engine, step: &Value) -> R<Value> {
     Ok(a)
 }
 
+/// Las narraciones que ha pedido el modelo, ya revisadas, como un paso.
+pub fn batch(args: &Value) -> Value {
+    let lines: Vec<Value> = args["scenes"].as_array().into_iter().flatten().map(|s| {
+        let id = s["engine"].as_str().unwrap_or("edge");
+        let mut line = json!({ "value": format!("{id}|{}", s[if id == "clone" { "profile" } else { "voice" }].as_str().unwrap_or("")), "text": s["text"] });
+        for key in ["rate", "pitch", "volume", "instruct", "clone_engine"] { if !s[key].is_null() { line[key] = s[key].clone(); } }
+        line
+    }).collect();
+    json!({ "kind": "batch", "value": null, "lines": lines })
+}
+
 /// El proceso guardado con ese identificador o, si se han dicho los pasos en la propia petición, esos pasos revisados.
 pub fn resolve(saved: &Processes, args: &Value) -> Option<Value> {
     if let Some(id) = args["process"].as_str() { return saved.get(id); }
@@ -283,7 +321,11 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
     if needs_files(&process) && attached.len() < 2 { return err("Este proceso une varios audios. Adjúntalos con 📎 en el orden en que deben sonar."); }
     if needs_audio(&process) && audios.is_empty() { return err("Este proceso necesita un audio. Adjúntalo en el chat con 📎 o ábrelo en el Editor de audio."); }
     let mut voices = Vec::new();
+    let mut batches: Vec<Vec<Value>> = Vec::new();
     for step in &steps {
+        let mut batch = Vec::new();
+        for line in lines(step) { let mut a = voice_args(engine, &line).await?; a["text"] = line["text"].clone(); batch.push(a); }
+        batches.push(batch);
         voices.push(if is(step, "generate") { voice_args(engine, step).await? } else { Value::Null });
         if let Some(path) = step["value"].as_str().filter(|p| is(step, "audio") && !p.is_empty() && !Path::new(p).is_file()) { return err(format!("No encuentro el audio «{}» que usa este proceso. Elige otro en «Procesos» → «Editar».", voxi_files::file_name(path))); }
         if let Some(path) = merge_files(step).iter().find(|p| !p.is_empty() && !Path::new(p).is_file()) { return err(format!("No encuentro el audio «{}» que hay que unir.", voxi_files::file_name(path))); }
@@ -324,6 +366,22 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
                     a["name"] = json!(crate::util::safe_name(process["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("locucion"), "proceso"));
                     vec![crate::tools::generate(engine, &a, "narration").await?]
                 }
+                "batch" => {
+                    let (mut done, mut lost) = (Vec::new(), Vec::new());
+                    let total = batches[i].len();
+                    for (n, a) in batches[i].iter().enumerate() {
+                        emit(json!({ "type": "tool-progress", "name": id, "title": format!("{}/{} · Generando la locución {} de {total}", i + 1, steps.len(), n + 1) }));
+                        let mut a = a.clone();
+                        // El principio del texto en el nombre, para distinguir los archivos.
+                        let start = a["text"].as_str().unwrap_or("").split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+                        a["name"] = json!(crate::util::safe_name(&format!("{:02} {}", n + 1, start.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(30).collect::<String>()), "locucion"));
+                        match crate::tools::generate(engine, &a, "narration").await { Ok(v) => done.push(v), Err(e) => lost.push(format!("la {} ({e})", n + 1)) }
+                    }
+                    // Si después hay que unirlas o cambiarlas, mejor parar que dejarlo a medias sin avisar.
+                    if !lost.is_empty() && (done.is_empty() || steps.len() > 1) { return err(format!("No ha salido {}.", lost.join(", "))); }
+                    if !lost.is_empty() { notes.push(format!("No ha salido {}. Las demás están hechas.", lost.join(", "))); }
+                    done
+                }
                 "adapt" => vec![crate::qwen_profile::create(engine, &json!({ "profile": step["value"].as_str().filter(|v| !v.is_empty()).or(args["profile"].as_str()).unwrap_or("") })).await?],
                 _ => { let mut all = Vec::new(); for input in &audios { all.push(on_audio(engine, step, input, (Some(i) == last_audio).then_some(final_format), given.as_deref() == Some(input)).await?); } all }
             })
@@ -339,8 +397,8 @@ pub async fn run(engine: &Arc<Engine>, args: &Value, emit: &Emit) -> R<Value> {
                     if audios.is_empty() { return err(format!("El paso {} no ha dejado ningún audio.", i + 1)); }
                     if value["generation"].is_object() { generation = value["generation"].clone(); }
                 }
-                let shown = if Some(i) == shown_at { audios.first().cloned() } else { None };
-                emit(json!({ "type": "tool-end", "name": id, "title": title, "ok": true, "profiles": is(step, "adapt") || is(step, "profile"), "audio": shown.map(|p| json!({ "path": p })), "generation": if is(step, "generate") { generation.clone() } else { Value::Null } }));
+                let shown: Vec<Value> = if Some(i) == shown_at { audios.iter().map(|p| json!({ "path": p })).collect() } else { Vec::new() };
+                emit(json!({ "type": "tool-end", "name": id, "title": title, "ok": true, "profiles": is(step, "adapt") || is(step, "profile"), "audio": shown.first(), "audios": shown, "generation": if is(step, "generate") || is(step, "batch") { generation.clone() } else { Value::Null } }));
             }
             Err(e) => { emit(json!({ "type": "tool-end", "name": id, "title": title, "ok": false, "error": e })); let name = process["name"].as_str().unwrap_or(""); return err(if name.is_empty() && steps.len() == 1 { format!("No se ha podido hacer: {e}") } else { format!("{} se ha parado en el paso {} ({}): {e}", if name.is_empty() { "La petición".to_string() } else { format!("«{name}»") }, i + 1, label(step)) }); }
         }
@@ -364,7 +422,7 @@ async fn on_audio(engine: &Engine, step: &Value, input: &str, last: Option<&str>
         "convert" => audio::convert(layout, &json!({ "input_path": input, "name": name, "profile": step["value"] })).await,
         "effect" | "eq" => audio::render(layout, &render(effect_args(step))).await,
         "volume" => audio::render(layout, &render(json!({ "volume": step["value"] }))).await,
-        "tags" => audio::idtag(layout, &json!({ "input_path": input, "tags": step["tags"], "in_place": !original })).await,
+        "tags" => audio::idtag(layout, &json!({ "input_path": input, "tags": step["tags"], "cover_path": step["cover"], "in_place": !original })).await,
         kind => {
             let duration = audio::duration(layout, Path::new(input)).await;
             let text = step["value"].as_str().unwrap_or("");

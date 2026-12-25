@@ -19,9 +19,11 @@ pub mod voxi;
 pub mod voxi_args;
 pub mod voxi_files;
 pub mod voxi_guide;
+pub mod voxi_lines;
 pub mod voxi_memory;
 pub mod voxi_watch;
 pub mod voxi_processes;
+pub mod voxi_projects;
 pub mod voxi_steps;
 pub mod webview2;
 
